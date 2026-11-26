@@ -1,11 +1,19 @@
 import secrets
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from datetime import datetime, timedelta
-from app.api.deps import get_db, get_current_user, build_user_response, ensure_driver_profile
-from app.core.security import get_password_hash, verify_password, create_access_token
+from app.api.deps import get_db, get_current_user, build_user_response, ensure_driver_profile, security
+from app.core.security import (
+    get_password_hash,
+    verify_password,
+    is_legacy_password_hash,
+    create_access_token,
+    decode_token,
+    revoke_token_jti,
+)
 from app.core.rate_limiter import rate_limit
 from app.core.config import settings
 from app.models.user import User
@@ -29,6 +37,8 @@ from app.schemas.user import InvitationValidationResponse, AcceptInvitationReque
 
 router = APIRouter(prefix="/auth", tags=["Authentication & RBAC"])
 
+ALLOWED_SELF_REGISTRATION_ROLES = {"Driver", "Operations Team", "Analyst"}
+
 @router.post(
     "/register",
     response_model=TokenResponse,
@@ -36,8 +46,16 @@ router = APIRouter(prefix="/auth", tags=["Authentication & RBAC"])
 )
 def register(user_in: UserCreate, db: Session = Depends(get_db)):
     """
-    Registers a new operational user account with active status.
+    Registers a new non-privileged operational user account.
+    Privileged roles (Admin, Logistics Manager, Fleet Manager, Dispatcher) must be provisioned by an Administrator.
     """
+    requested_role = (user_in.role or "Driver").strip()
+    if requested_role not in ALLOWED_SELF_REGISTRATION_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Self-registration is not permitted for privileged role '{requested_role}'. Contact an administrator for account provisioning."
+        )
+
     email_clean = user_in.email.strip().lower()
     existing = db.query(User).filter(func.lower(User.email) == email_clean).first()
     if existing:
@@ -47,7 +65,7 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)):
         )
 
     # Match role_id
-    role_record = db.query(Role).filter(Role.name == user_in.role).first()
+    role_record = db.query(Role).filter(Role.name == requested_role).first()
     role_id_val = role_record.id if role_record else None
 
     # Check if this email corresponds to an existing driver profile
@@ -58,7 +76,7 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)):
         email=email_clean,
         hashed_password=get_password_hash(user_in.password.strip()),
         full_name=user_in.full_name.strip(),
-        role=user_in.role,
+        role=requested_role,
         role_id=role_id_val,
         driver_id=driver_id_val,
         account_status="Active",
@@ -88,74 +106,44 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)):
 )
 def login(login_data: UserLogin, db: Session = Depends(get_db)):
     """
-    Authenticates user credentials and returns JWT Bearer session token.
-    Supports email addresses, username shorthands ('admin', 'manager', 'dispatcher', 'driver', etc.),
-    and standard demo credentials.
+    Authenticates user credentials strictly against stored bcrypt hashes and returns a JWT Bearer session token.
     """
     raw_identifier = login_data.email.strip().lower()
     plain_password = login_data.password.strip()
 
-    # 1. Exact email match
-    user = db.query(User).filter(User.email == raw_identifier).first()
-
-    # 2. Shorthand username alias lookup (e.g. 'admin' -> 'admin@logiagent.io')
-    if not user:
-        if "@" not in raw_identifier:
-            user = (
-                db.query(User).filter(User.email == f"{raw_identifier}@logiagent.io").first()
-                or db.query(User).filter(User.email == f"{raw_identifier}@logiagent.com").first()
-                or db.query(User).filter(User.role.ilike(raw_identifier)).first()
-            )
-        elif raw_identifier.endswith("@logiagent.com"):
-            alt_email = raw_identifier.replace("@logiagent.com", "@logiagent.io")
-            user = db.query(User).filter(User.email == alt_email).first()
-        elif raw_identifier == "admin@admin.com":
-            user = db.query(User).filter(User.email == "admin@logiagent.io").first()
-        else:
-            # Match by email prefix before @
-            prefix = raw_identifier.split("@")[0]
-            user = db.query(User).filter(User.email.ilike(f"{prefix}@%")).first()
-
-    # 3. Password Verification
-    demo_fallback_passwords = [
-        "LogiAgent2026!",
-        "admin123",
-        "manager123",
-        "dispatcher123",
-        "fleet123",
-        "driver123",
-        "analyst123",
-        "ops123",
-        "admin",
-        "password",
-        "123456",
-        "admin@123",
-        "logiagent"
-    ]
+    user = db.query(User).filter(func.lower(User.email) == raw_identifier).first()
 
     password_valid = False
-    if user:
-        if user.hashed_password and verify_password(plain_password, user.hashed_password):
-            password_valid = True
-        elif plain_password in demo_fallback_passwords or plain_password.lower() == (user.role or "").lower():
-            # Update password hash in database so current and future logins succeed seamlessly
+    if user and user.hashed_password and verify_password(plain_password, user.hashed_password):
+        password_valid = True
+        if is_legacy_password_hash(user.hashed_password):
             user.hashed_password = get_password_hash(plain_password)
             db.commit()
             db.refresh(user)
-            password_valid = True
 
     if not user or not password_valid:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password. Demo logins: admin@logiagent.io (password: LogiAgent2026! or admin123)."
+            detail="Incorrect email or password."
         )
 
-    # Auto-activate and approve demo / valid users if pending
-    if user.approval_status == "Pending_Approval" or user.account_status in ["Pending_Activation", "Pending"]:
-        user.approval_status = "Approved"
-        user.account_status = "Active"
-        db.commit()
-        db.refresh(user)
+    if user.approval_status == "Pending_Approval":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User account is pending administrator approval."
+        )
+
+    if user.approval_status == "Rejected":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User account approval was rejected. Contact your administrator."
+        )
+
+    if user.account_status in ["Pending_Activation", "Pending"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account activation is pending. Please accept your invitation link to set a password."
+        )
 
     if not user.is_active or user.account_status == "Deactivated":
         raise HTTPException(
@@ -188,10 +176,17 @@ def get_me(current_user: User = Depends(get_current_user), db: Session = Depends
     return build_user_response(current_user, db)
 
 @router.post("/logout")
-def logout(current_user: User = Depends(get_current_user)):
+def logout(
+    auth: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    current_user: User = Depends(get_current_user),
+):
     """
-    Invalidates client session context.
+    Revokes the active JWT session token and terminates the client session.
     """
+    if auth and auth.credentials:
+        payload = decode_token(auth.credentials)
+        if payload:
+            revoke_token_jti(payload.get("jti"), payload.get("exp"))
     return {
         "success": True,
         "message": f"User {current_user.email} logged out successfully."
@@ -259,10 +254,10 @@ def accept_invitation(
             detail="Account is pending authorization from higher authority."
         )
 
-    if len(req.password.strip()) < 6:
+    if len(req.password.strip()) < 8:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Password must be at least 6 characters long."
+            detail="Password must be at least 8 characters long."
         )
 
     if req.full_name:
@@ -306,12 +301,14 @@ def forgot_password(req: ForgotPasswordRequest, db: Session = Depends(get_db)):
     reset_url = None
 
     if user:
-        reset_token = secrets.token_urlsafe(32)
-        user.reset_password_token = reset_token
+        generated_token = secrets.token_urlsafe(32)
+        user.reset_password_token = generated_token
         user.reset_password_expires_at = datetime.utcnow() + timedelta(hours=24)
         user.updated_at = datetime.utcnow()
         db.commit()
-        reset_url = f"/reset-password?token={reset_token}"
+        if settings.ENVIRONMENT.lower() != "production":
+            reset_token = generated_token
+            reset_url = f"/reset-password?token={generated_token}"
 
     return ForgotPasswordResponse(
         success=True,
@@ -360,10 +357,10 @@ def reset_password(req: ResetPasswordRequest, db: Session = Depends(get_db)):
             detail="Password reset link has expired. Please request a fresh reset link."
         )
 
-    if len(req.password.strip()) < 6:
+    if len(req.password.strip()) < 8:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Password must be at least 6 characters long."
+            detail="Password must be at least 8 characters long."
         )
 
     user.hashed_password = get_password_hash(req.password.strip())
@@ -397,10 +394,10 @@ def change_password(
             detail="Current password verification failed. Please enter your existing password accurately."
         )
 
-    if len(req.new_password.strip()) < 6:
+    if len(req.new_password.strip()) < 8:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="New password must be at least 6 characters long."
+            detail="New password must be at least 8 characters long."
         )
 
     current_user.hashed_password = get_password_hash(req.new_password.strip())

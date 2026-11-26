@@ -93,11 +93,10 @@ app.add_middleware(StructuredLoggingMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(RequestCorrelationMiddleware)
 
-# 2. CORS Middleware with environment-scoped origins & Render regex support
+# 2. CORS Middleware with explicit environment-scoped allowed origins
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_origin_regex=r"^https://.*\.onrender\.com$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],

@@ -1,6 +1,6 @@
 from typing import Dict, Any, Optional, List
 from sqlalchemy.orm import Session
-from app.tools.base import BaseAgentTool
+from app.tools.base import BaseAgentTool, normalize_role
 from app.core.database import SessionLocal
 from app.models.shipment import Shipment, ShipmentStatusHistory
 from app.models.location import DeliveryLocation
@@ -127,7 +127,7 @@ class ShipmentTrackingTool(BaseAgentTool):
             
             # List query by status or delayed
             query = db.query(Shipment)
-            if role == "Driver":
+            if normalize_role(role) == "DRIVER":
                 if not driver_id:
                     return {"count": 0, "filter_applied": "driver_scope", "shipments": []}
                 query = query.filter(Shipment.driver_id == driver_id)

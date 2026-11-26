@@ -2,11 +2,13 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
-from app.api.deps import get_db, get_current_user
+from app.api.deps import get_db, get_current_user, require_permission
 from app.models.user import User
 from app.models.driver import Driver
+from app.models.shipment import Shipment
 from app.models.notification import Notification
 from app.schemas.notification import NotificationCreate, NotificationResponse
+from app.tools.base import normalize_role
 from app.tools.notification_tool import notification_tool
 
 router = APIRouter(prefix="/notifications", tags=["Notification Center"])
@@ -49,6 +51,22 @@ def mark_notification_read(
     notif = db.query(Notification).filter(Notification.id == notification_id).first()
     if not notif:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Notification not found.")
+
+    if normalize_role(current_user.role) == "DRIVER":
+        driver = db.query(Driver).filter(Driver.id == current_user.driver_id).first() if current_user.driver_id else None
+        if not driver:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to modify this notification.")
+        patterns = [p.lower() for p in [driver.name, driver.driver_code, driver.phone or "", driver.email or ""] if p]
+        rec_text = (notif.recipient or "").lower()
+        msg_text = (notif.message or "").lower()
+        matches_text = any(p in rec_text or p in msg_text for p in patterns)
+        matches_shipment = False
+        if notif.shipment_id:
+            shp = db.query(Shipment).filter(Shipment.id == notif.shipment_id).first()
+            matches_shipment = bool(shp and shp.driver_id == driver.id)
+        if not matches_text and not matches_shipment:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Drivers can only acknowledge their own notifications.")
+
     notif.status = "read"
     db.commit()
     db.refresh(notif)
@@ -57,9 +75,17 @@ def mark_notification_read(
 @router.post("/trigger", response_model=NotificationResponse)
 def trigger_notification(
     req: NotificationCreate,
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_permission("notifications:create"))
 ):
-    res = notification_tool.execute(**req.dict())
+    user_context = {
+        "user_id": current_user.id,
+        "email": current_user.email,
+        "role": normalize_role(current_user.role),
+        "driver_id": current_user.driver_id,
+    }
+    res = notification_tool.execute(**req.model_dump(), user_context=user_context)
+    if not res.get("success"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=res.get("error", "Notification dispatch denied."))
     return NotificationResponse(
         id=res["notification_id"],
         title=res["title"],

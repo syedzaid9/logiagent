@@ -120,12 +120,12 @@ def test_user_changes_own_password(admin_token):
     finally:
         db.close()
 
-    # 1. Register user
+    # 1. Register user (non-privileged self-registration role)
     reg = client.post("/api/v1/auth/register", json={
         "email": email,
         "password": "InitialPassword123!",
         "full_name": "Change Pwd User",
-        "role": "Dispatcher"
+        "role": "Operations Team"
     })
     assert reg.status_code == 200
     user_token = reg.json()["access_token"]
@@ -191,12 +191,12 @@ def test_forgot_and_reset_password_flow():
     finally:
         db.close()
 
-    # 1. Register user
+    # 1. Register user (non-privileged self-registration role)
     reg = client.post("/api/v1/auth/register", json={
         "email": email,
         "password": "OriginalPassword123!",
         "full_name": "Forgot Flow User",
-        "role": "Logistics Manager"
+        "role": "Operations Team"
     })
     assert reg.status_code == 200
     user_id = reg.json()["user"]["id"]

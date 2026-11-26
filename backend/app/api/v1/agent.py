@@ -127,6 +127,60 @@ def get_role_capabilities(current_user: User) -> AgentCapabilitiesResponse:
             SuggestedPrompt(label="Active In-Transit Volume", query="How many shipments are currently in transit?", category="Operations"),
             SuggestedPrompt(label="Cold Chain Protocol", query="What are the temperature monitoring procedures for reefer transport?", category="SOP")
         ]
+    elif role_norm == "FLEET_MANAGER":
+        allowed_tools = [
+            "vehicle_availability_tool",
+            "driver_management_tool",
+            "shipment_tracking_tool",
+            "delay_detection_tool",
+            "logistics_analytics_tool",
+            "rag_policy_retriever"
+        ]
+        allowed_docs = ["DISPATCHER", "DRIVER", "PUBLIC_OPERATIONAL"]
+        operational_scope = {"fleet_scope": "Full Vehicle & Driver Maintenance Lifecycle", "cost_access": False}
+        prompts = [
+            SuggestedPrompt(label="Available Fleet Vehicles", query="Show available vehicles and remaining payload capacities", category="Fleet"),
+            SuggestedPrompt(label="Driver Roster & HOS", query="Show driver roster and remaining hours of service compliance", category="Drivers"),
+            SuggestedPrompt(label="Fleet Performance", query="How is our fleet performing on utilization and delays?", category="Analytics"),
+            SuggestedPrompt(label="Vehicle Maintenance SOP", query="What are the vehicle maintenance and cold chain protocols?", category="SOP")
+        ]
+    elif role_norm == "ANALYST":
+        allowed_tools = [
+            "shipment_tracking_tool",
+            "vehicle_availability_tool",
+            "driver_management_tool",
+            "eta_calculation_tool",
+            "delay_detection_tool",
+            "cost_calculation_tool",
+            "logistics_analytics_tool",
+            "rag_policy_retriever"
+        ]
+        allowed_docs = ["MANAGER", "DISPATCHER", "DRIVER", "PUBLIC_OPERATIONAL"]
+        operational_scope = {"analytics_scope": "Read-Only BI & Forecasting", "cost_access": True}
+        prompts = [
+            SuggestedPrompt(label="Performance Summary", query="How is our fleet performing on delivery SLA and utilization?", category="Analytics"),
+            SuggestedPrompt(label="Transportation Spend", query="Calculate total transportation spend and cost breakdown", category="Financials"),
+            SuggestedPrompt(label="Delayed Shipments", query="Show all delayed shipments and delay root causes", category="Exceptions"),
+            SuggestedPrompt(label="SLA & Policy Benchmarks", query="What is the failed delivery policy and SLA targets?", category="SOP")
+        ]
+    elif role_norm == "OPERATIONS_TEAM":
+        allowed_tools = [
+            "shipment_tracking_tool",
+            "vehicle_availability_tool",
+            "driver_management_tool",
+            "eta_calculation_tool",
+            "delay_detection_tool",
+            "logistics_analytics_tool",
+            "rag_policy_retriever"
+        ]
+        allowed_docs = ["DISPATCHER", "DRIVER", "PUBLIC_OPERATIONAL"]
+        operational_scope = {"terminal_scope": "Daily Terminal Operations", "cost_access": False}
+        prompts = [
+            SuggestedPrompt(label="Attention Required", query="Which shipments require immediate attention?", category="Operations"),
+            SuggestedPrompt(label="Delayed Shipments", query="Show me all delayed shipments", category="Operations"),
+            SuggestedPrompt(label="Available Vehicles", query="Show me the available vehicles", category="Fleet"),
+            SuggestedPrompt(label="Failed Delivery Policy", query="What is the failed delivery policy?", category="SOP")
+        ]
     else: # ADMIN
         allowed_tools = [
             "shipment_tracking_tool",

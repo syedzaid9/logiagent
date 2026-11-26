@@ -4,7 +4,7 @@ from typing import Dict, Any, List, Optional
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Response
 from sqlalchemy.orm import Session
-from app.api.deps import get_db, get_current_user, ensure_driver_profile
+from app.api.deps import get_db, get_current_user, ensure_driver_profile, require_permission
 from app.models.user import User
 from app.models.driver import Driver
 from app.models.vehicle import Vehicle
@@ -161,7 +161,7 @@ def get_operational_insights(
 def export_analytics_csv(
     time_range: str = Query("30d"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_permission("analytics:export"))
 ):
     analytics = analytics_service.get_dashboard_analytics(db=db, user=current_user, time_range=time_range)
     
@@ -189,7 +189,7 @@ def export_analytics_csv(
 
     # Section 3: Cost Modeling (if authorized)
     norm_role = normalize_role(current_user.role)
-    if norm_role in ["ADMIN", "LOGISTICS_MANAGER"]:
+    if norm_role in ["ADMIN", "LOGISTICS_MANAGER", "ANALYST"]:
         writer.writerow(["Cost Breakdown by Category"])
         writer.writerow(["Category", "Amount ($ USD)", "Percentage"])
         for c in analytics.get("cost_breakdown", []):

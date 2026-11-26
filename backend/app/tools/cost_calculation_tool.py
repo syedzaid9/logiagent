@@ -16,7 +16,7 @@ class CostCalculationTool(BaseAgentTool):
         "Calculate transportation costs, fuel expenses, cost per kilometer, toll fees, "
         "and total operational expenditure for specific shipments or fleet-wide monthly spend."
     )
-    allowed_roles = ["Admin", "Logistics Manager", "Operations Team"]
+    allowed_roles = ["Admin", "Logistics Manager", "Analyst"]
     data_scope = "financial"
 
     def execute(

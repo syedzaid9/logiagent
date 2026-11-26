@@ -2,15 +2,24 @@ import os
 from typing import List, Optional
 from dotenv import load_dotenv
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field
+from pydantic import Field, model_validator
 
-# Load .env from root directory or backend directory
+# Load backend/.env before root .env so local backend dev config wins over Docker-oriented root defaults,
+# while real OS environment variables always take precedence (override=False).
 _root_env = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".env"))
 _backend_env = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
-if os.path.exists(_root_env):
-    load_dotenv(_root_env)
 if os.path.exists(_backend_env):
-    load_dotenv(_backend_env)
+    load_dotenv(_backend_env, override=False)
+if os.path.exists(_root_env):
+    load_dotenv(_root_env, override=False)
+
+_INSECURE_DEFAULT_SECRETS = {
+    "",
+    "logiagent-dev-only-secret-change-in-production",
+    "logiagent-super-secret-production-jwt-key-2026-secure",
+    "change-me",
+    "secret",
+}
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "LogiAgent — AI Logistics Operations Agent"
@@ -19,7 +28,10 @@ class Settings(BaseSettings):
     
     # Environment & Security
     ENVIRONMENT: str = "development"
-    SECRET_KEY: str = Field(default="logiagent-super-secret-production-jwt-key-2026-secure", validation_alias="JWT_SECRET")
+    SECRET_KEY: str = Field(
+        default="logiagent-dev-only-secret-change-in-production",
+        validation_alias="JWT_SECRET",
+    )
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 24 hours
     
@@ -67,10 +79,21 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> List[str]:
         if self.CORS_ALLOWED_ORIGINS:
-            return [origin.strip() for origin in self.CORS_ALLOWED_ORIGINS.split(",") if origin.strip()]
+            return [
+                origin.strip()
+                for origin in self.CORS_ALLOWED_ORIGINS.split(",")
+                if origin.strip() and origin.strip() != "*"
+            ]
+        return [o for o in self.BACKEND_CORS_ORIGINS if o != "*"]
+
+    @model_validator(mode="after")
+    def validate_production_security(self) -> "Settings":
         if self.ENVIRONMENT.lower() == "production":
-            return [o for o in self.BACKEND_CORS_ORIGINS if o != "*"]
-        return self.BACKEND_CORS_ORIGINS + ["*"]
+            if not self.SECRET_KEY or self.SECRET_KEY in _INSECURE_DEFAULT_SECRETS or len(self.SECRET_KEY) < 32:
+                raise ValueError(
+                    "Production startup blocked: JWT_SECRET must be set to a strong non-default secret (>= 32 characters)."
+                )
+        return self
 
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),

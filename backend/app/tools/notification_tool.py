@@ -13,8 +13,8 @@ class NotificationTool(BaseAgentTool):
         "Trigger operator alerts, automated customer emails, SMS notifications, and push dispatches "
         "for shipment delays, critical ETA changes, route deviations, or delivery failures."
     )
-    allowed_roles: List[str] = ["ADMIN", "LOGISTICS_MANAGER", "DISPATCHER", "DRIVER"]
-    required_permissions: List[str] = ["notifications:send"]
+    allowed_roles: List[str] = ["ADMIN", "LOGISTICS_MANAGER", "DISPATCHER"]
+    required_permissions: List[str] = ["notifications:create"]
     data_scope: str = "Role-scoped notification dispatch"
 
     def execute(
@@ -31,6 +31,10 @@ class NotificationTool(BaseAgentTool):
     ) -> Dict[str, Any]:
         
         ctx = user_context or getattr(self, "user_context", None) or {}
+        is_auth, err = self.check_authorization(ctx)
+        if not is_auth:
+            return {"success": False, "error": err}
+
         user_role = (ctx.get("role") or "").upper().replace(" ", "_")
         driver_id = ctx.get("driver_id")
 

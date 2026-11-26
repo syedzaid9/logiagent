@@ -241,31 +241,32 @@ class AnalyticsService:
         dur_list = [r.planned_duration_min for r in routes if r.planned_duration_min]
         avg_duration_min = round(sum(dur_list) / len(dur_list), 1) if dur_list else 0.0
 
-        # 5. Cost KPIs (Restricted for Admin and Logistics Manager, or Driver own shipments)
-        cost_shipment_ids = [s.id for s in shipments]
-        cost_query = db.query(TransportationCost)
-        if cost_shipment_ids:
-            cost_query = cost_query.filter(TransportationCost.shipment_id.in_(cost_shipment_ids))
-        elif norm_role == "DRIVER":
-            cost_query = cost_query.filter(TransportationCost.shipment_id == -1)
+        # 5. Cost KPIs (Strictly authorized for Admin, Logistics Manager, and Analyst)
+        can_view_financials = norm_role in ["ADMIN", "LOGISTICS_MANAGER", "ANALYST"]
+        cost_shipment_ids = [s.id for s in shipments] if can_view_financials else []
 
-        total_cost = float(db.query(func.sum(TransportationCost.total_cost)).filter(TransportationCost.shipment_id.in_(cost_shipment_ids)).scalar() or 0.0) if cost_shipment_ids else 0.0
-        fuel_cost = float(db.query(func.sum(TransportationCost.fuel_cost)).filter(TransportationCost.shipment_id.in_(cost_shipment_ids)).scalar() or 0.0) if cost_shipment_ids else 0.0
-        driver_cost = float(db.query(func.sum(TransportationCost.driver_wage_cost)).filter(TransportationCost.shipment_id.in_(cost_shipment_ids)).scalar() or 0.0) if cost_shipment_ids else 0.0
-        toll_cost = float(db.query(func.sum(TransportationCost.toll_cost)).filter(TransportationCost.shipment_id.in_(cost_shipment_ids)).scalar() or 0.0) if cost_shipment_ids else 0.0
-        maint_cost = float(db.query(func.sum(TransportationCost.maintenance_cost)).filter(TransportationCost.shipment_id.in_(cost_shipment_ids)).scalar() or 0.0) if cost_shipment_ids else 0.0
+        if can_view_financials and cost_shipment_ids:
+            total_cost = float(db.query(func.sum(TransportationCost.total_cost)).filter(TransportationCost.shipment_id.in_(cost_shipment_ids)).scalar() or 0.0)
+            fuel_cost = float(db.query(func.sum(TransportationCost.fuel_cost)).filter(TransportationCost.shipment_id.in_(cost_shipment_ids)).scalar() or 0.0)
+            driver_cost = float(db.query(func.sum(TransportationCost.driver_wage_cost)).filter(TransportationCost.shipment_id.in_(cost_shipment_ids)).scalar() or 0.0)
+            toll_cost = float(db.query(func.sum(TransportationCost.toll_cost)).filter(TransportationCost.shipment_id.in_(cost_shipment_ids)).scalar() or 0.0)
+            maint_cost = float(db.query(func.sum(TransportationCost.maintenance_cost)).filter(TransportationCost.shipment_id.in_(cost_shipment_ids)).scalar() or 0.0)
 
-        total_km = sum(dist_list) if dist_list else 1.0
-        avg_cost_per_km = round(total_cost / total_km, 2) if total_km > 0 else 0.0
-        avg_cost_per_shipment = round(total_cost / total_shipments, 2) if total_shipments > 0 else 0.0
+            total_km = sum(dist_list) if dist_list else 1.0
+            avg_cost_per_km = round(total_cost / total_km, 2) if total_km > 0 else 0.0
+            avg_cost_per_shipment = round(total_cost / total_shipments, 2) if total_shipments > 0 else 0.0
 
-        # Cost Breakdown Payload
-        cost_breakdown = [
-            {"category": "Fuel Expenses", "amount": round(fuel_cost, 2), "percentage": round((fuel_cost / total_cost) * 100.0, 1) if total_cost > 0 else 0.0},
-            {"category": "Driver Labor", "amount": round(driver_cost, 2), "percentage": round((driver_cost / total_cost) * 100.0, 1) if total_cost > 0 else 0.0},
-            {"category": "Highway Tolls", "amount": round(toll_cost, 2), "percentage": round((toll_cost / total_cost) * 100.0, 1) if total_cost > 0 else 0.0},
-            {"category": "Fleet Maintenance", "amount": round(maint_cost, 2), "percentage": round((maint_cost / total_cost) * 100.0, 1) if total_cost > 0 else 0.0},
-        ]
+            cost_breakdown = [
+                {"category": "Fuel Expenses", "amount": round(fuel_cost, 2), "percentage": round((fuel_cost / total_cost) * 100.0, 1) if total_cost > 0 else 0.0},
+                {"category": "Driver Labor", "amount": round(driver_cost, 2), "percentage": round((driver_cost / total_cost) * 100.0, 1) if total_cost > 0 else 0.0},
+                {"category": "Highway Tolls", "amount": round(toll_cost, 2), "percentage": round((toll_cost / total_cost) * 100.0, 1) if total_cost > 0 else 0.0},
+                {"category": "Fleet Maintenance", "amount": round(maint_cost, 2), "percentage": round((maint_cost / total_cost) * 100.0, 1) if total_cost > 0 else 0.0},
+            ]
+        else:
+            total_cost = 0.0
+            avg_cost_per_km = 0.0
+            avg_cost_per_shipment = 0.0
+            cost_breakdown = []
 
         # 6. Status Distribution
         possible_statuses = ["In Transit", "Delivered", "Delayed", "Pending", "Assigned", "Picked Up", "Cancelled"]
@@ -353,8 +354,15 @@ class AnalyticsService:
         # 11. Trend Analysis & Historical Forecasting Assessment
         trend_summary = self.assess_trends_and_forecasting(db, shipments, norm_role)
 
-        # 12. Recent Activity Log
-        hist_events = db.query(ShipmentStatusHistory).order_by(ShipmentStatusHistory.timestamp.desc()).limit(10).all()
+        # 12. Recent Activity Log (scoped for Driver)
+        hist_query = db.query(ShipmentStatusHistory)
+        if norm_role == "DRIVER":
+            scoped_ids = [s.id for s in shipments]
+            if scoped_ids:
+                hist_query = hist_query.filter(ShipmentStatusHistory.shipment_id.in_(scoped_ids))
+            else:
+                hist_query = hist_query.filter(ShipmentStatusHistory.shipment_id == -1)
+        hist_events = hist_query.order_by(ShipmentStatusHistory.timestamp.desc()).limit(10).all()
         recent_activity = [
             {
                 "id": h.id,
@@ -461,10 +469,13 @@ class AnalyticsService:
                 })
 
         # Rule 2: Driver HOS Safety Warning (< 4.0 hours remaining on active duty)
-        low_hos_drivers = db.query(Driver).filter(
+        hos_query = db.query(Driver).filter(
             Driver.hours_of_service_remaining < 4.0,
             Driver.status.in_(["On Duty", "Driving", "Assigned"])
-        ).all()
+        )
+        if normalize_role(user.role) == "DRIVER":
+            hos_query = hos_query.filter(Driver.id == (user.driver_id or -1))
+        low_hos_drivers = hos_query.all()
         if low_hos_drivers:
             insights.append({
                 "id": "INS-HOS-01",

@@ -13,7 +13,7 @@ class LogisticsAnalyticsTool(BaseAgentTool):
         "fleet utilization, real delay root causes, operational bottlenecks, cost breakdowns, "
         "and route corridor efficiency from live PostgreSQL database."
     )
-    allowed_roles = ["Admin", "Logistics Manager", "Dispatcher", "Driver", "Operations Team"]
+    allowed_roles = ["Admin", "Logistics Manager", "Dispatcher", "Fleet Manager", "Analyst", "Driver", "Operations Team"]
     data_scope = "analytics"
 
     def execute(self, user_context: Optional[Dict[str, Any]] = None, **kwargs) -> Dict[str, Any]:

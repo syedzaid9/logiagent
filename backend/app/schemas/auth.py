@@ -8,7 +8,7 @@ class UserBase(BaseModel):
     role: str = Field(default="Driver", max_length=50) # Admin, Logistics Manager, Dispatcher, Driver, Operations Team
 
 class UserCreate(UserBase):
-    password: str = Field(..., min_length=3, max_length=128)
+    password: str = Field(..., min_length=8, max_length=128)
 
 class UserLogin(BaseModel):
     email: str = Field(..., min_length=1, max_length=255)
@@ -54,7 +54,7 @@ class ResetPasswordValidationResponse(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     token: str
-    password: str = Field(..., min_length=6, max_length=128)
+    password: str = Field(..., min_length=8, max_length=128)
 
 class ResetPasswordResponse(BaseModel):
     success: bool
@@ -62,7 +62,7 @@ class ResetPasswordResponse(BaseModel):
 
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(..., min_length=1, max_length=128)
-    new_password: str = Field(..., min_length=6, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
 
 class ChangePasswordResponse(BaseModel):
     success: bool
