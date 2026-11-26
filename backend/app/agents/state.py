@@ -6,6 +6,7 @@ class AgentState(TypedDict):
     user_role: str
     conversation_id: str
     user_context: Optional[Dict[str, Any]]
+    history: List[Dict[str, Any]]
     intent: Optional[str]
     actions_performed: List[str]
     tools_to_call: List[Dict[str, Any]]

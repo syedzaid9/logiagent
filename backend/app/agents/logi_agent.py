@@ -1,3 +1,4 @@
+import json
 import re
 import time
 from typing import Dict, Any, List, Optional
@@ -5,6 +6,7 @@ from langgraph.graph import StateGraph, END
 from app.agents.state import AgentState
 from app.agents.prompts import SYSTEM_PROMPT
 from app.agents.llm_factory import llm_provider
+from app.core.cache import cache_service
 from app.tools import (
     shipment_tracking_tool,
     vehicle_availability_tool,
@@ -61,6 +63,36 @@ def parse_hours(query: str) -> Optional[int]:
         return int(match.group(1)) * 60
     return None
 
+def parse_distance_km(query: str) -> Optional[float]:
+    match = re.search(r"(\d+(?:\.\d+)?)\s*(?:km|kms|kilometers|kilometres)\b", query, re.IGNORECASE)
+    if match:
+        return float(match.group(1))
+    return None
+
+
+# ==================== CONVERSATION MEMORY ====================
+
+def _load_conversation_history(conversation_id: str) -> List[Dict[str, Any]]:
+    data = cache_service.get_json(f"logiagent:agent_conv:{conversation_id}")
+    return data if isinstance(data, list) else []
+
+def _save_conversation_turn(
+    conversation_id: str,
+    query: str,
+    intent: Optional[str],
+    shipment_code: Optional[str],
+    response_preview: str,
+) -> None:
+    history = _load_conversation_history(conversation_id)
+    history.append({
+        "query": query,
+        "intent": intent,
+        "shipment_code": shipment_code,
+        "response_preview": response_preview[:240],
+        "timestamp": time.time(),
+    })
+    cache_service.set_json(f"logiagent:agent_conv:{conversation_id}", history[-6:], ttl_seconds=3600)
+
 
 # ==================== LANGGRAPH NODES ====================
 
@@ -69,17 +101,26 @@ def understand_intent_node(state: AgentState) -> Dict[str, Any]:
     q_lower = query.lower()
     user_context = state.get("user_context") or {}
     user_role = (state.get("user_role") or user_context.get("role") or "LOGISTICS_MANAGER").upper().replace(" ", "_")
-    
+    history = state.get("history") or []
+
     actions = list(state.get("actions_performed", []))
     tools_to_call = []
     intent = "general"
-    
+
     shipment_code = parse_shipment_code(query)
+    if not shipment_code and history and any(p in q_lower for p in [" it ", " its ", "that shipment", "this shipment", "same shipment"]):
+        for turn in reversed(history):
+            if turn.get("shipment_code"):
+                shipment_code = turn["shipment_code"]
+                actions.append(f"Resolved follow-up reference to {shipment_code} from conversation history")
+                break
+
     route_code = parse_route_code(query)
     driver_code = parse_driver_code(query)
     vehicle_code = parse_vehicle_code(query)
     weight_kg = parse_weight_kg(query)
     hours_delay_min = parse_hours(query)
+    distance_km = parse_distance_km(query)
 
     # 0. Human-in-the-Loop High-Impact Actions Safeguard
     destructive_keywords = [
@@ -106,7 +147,7 @@ def understand_intent_node(state: AgentState) -> Dict[str, Any]:
         "compliance", "regulation", "vacation", "employee", "leave", "holiday", "benefit",
         "security", "credential", "admin", "secret"
     ]
-    if any(k in q_lower for k in rag_keywords) and not (shipment_code and any(k in q_lower for k in ["where", "track", "eta", "status", "cost", "assigned driver", "who is driving", "why", "risk"])):
+    if any(k in q_lower for k in rag_keywords) and not (shipment_code and any(k in q_lower for k in ["where", "track", "eta", "status", "cost", "assigned", "who is driving", "why", "risk"])):
         intent = "rag_policy"
         actions.append(f"Analyzed query intent: Logistics Policy & SOP Retrieval for role [{user_role}]")
         tools_to_call.append({"tool": "rag_retriever", "params": {"query": query}})
@@ -138,14 +179,14 @@ def understand_intent_node(state: AgentState) -> Dict[str, Any]:
         actions.append("Identified intent: Operational Anomaly & Active Alerts Intelligence")
         tools_to_call.append({"tool": "anomaly_alerts_tool", "params": {"scan_now": True, "include_recommendations": True}})
 
-    # 4. At-Risk Shipments & Network Risk Analysis
-    elif any(k in q_lower for k in ["which shipments are at risk", "at risk today", "high risk shipments", "shipments at risk", "risk today"]):
+    # 4. At-Risk / Immediate Attention Shipments & Network Risk Analysis
+    elif any(k in q_lower for k in ["which shipments are at risk", "at risk today", "high risk shipments", "shipments at risk", "risk today", "immediate attention", "require attention", "need attention", "urgent shipments", "critical shipments"]):
         intent = "network_risk"
-        actions.append("Identified intent: Network Risk & High-Risk Shipments Identification")
+        actions.append("Identified intent: Network Risk & Immediate Attention Shipments")
         tools_to_call.append({"tool": "shipment_risk_tool", "params": {"network_summary": True}})
         tools_to_call.append({"tool": "delay_detection_tool", "params": {"at_risk_only": True}})
 
-    # 5. Explainable Shipment Risk / Delay Analysis ("Why is SHP-1001 delayed?", "Give operational analysis for SHP-1001")
+    # 5. Explainable Shipment Risk / Delay Analysis
     elif shipment_code and any(k in q_lower for k in ["why", "reason", "likely to be delayed", "delay risk", "risk of delay", "at risk", "risk", "analysis", "recommendations", "recommendation", "intelligence", "operational analysis"]):
         intent = "shipment_risk_explanation"
         actions.append(f"Identified intent: Explainable Root-Cause & Risk Analysis for {shipment_code}")
@@ -153,17 +194,24 @@ def understand_intent_node(state: AgentState) -> Dict[str, Any]:
         tools_to_call.append({"tool": "delay_detection_tool", "params": {"shipment_code": shipment_code}})
         tools_to_call.append({"tool": "route_optimization_tool", "params": {"shipment_code": shipment_code}})
 
-    # 6. Specific Shipment Driver Assignment (Show the driver assigned to SHP-1001)
-    elif shipment_code and any(k in q_lower for k in ["driver", "assigned driver", "who is driving"]):
+    # 6. Specific Shipment Driver Assignment ("Who is assigned to shipment SHP-1001?")
+    elif shipment_code and any(k in q_lower for k in ["driver", "assigned driver", "who is driving", "who is assigned", "assigned to"]):
         intent = "shipment_driver"
         actions.append(f"Identified intent: Driver Assignment Lookup for {shipment_code}")
         tools_to_call.append({"tool": "shipment_tracking_tool", "params": {"shipment_code": shipment_code}})
 
-    # 7. Specific Shipment Transportation Cost
-    elif shipment_code and any(k in q_lower for k in ["cost", "transportation cost", "price", "expense", "spend", "rate", "fee"]):
+    # 7. Transportation Cost Calculation (Specific Shipment, Distance Estimate, or Fleet Total)
+    elif any(k in q_lower for k in ["transportation cost", "estimated cost", "shipping cost", "trip cost", "freight cost"]) or (shipment_code and any(k in q_lower for k in ["cost", "price", "expense", "spend", "rate", "fee"])):
         intent = "shipment_cost"
-        actions.append(f"Identified intent: Transportation Cost Calculation for {shipment_code}")
-        tools_to_call.append({"tool": "cost_calculation_tool", "params": {"shipment_code": shipment_code}})
+        actions.append(f"Identified intent: Transportation Cost Calculation ({shipment_code or (f'{distance_km} km' if distance_km else 'Fleet Summary')})")
+        tools_to_call.append({
+            "tool": "cost_calculation_tool",
+            "params": {
+                "shipment_code": shipment_code,
+                "distance_km": distance_km,
+                "fleet_monthly_total": (not shipment_code and not distance_km),
+            }
+        })
 
     # 8. Underutilized Fleet / Vehicles Need Attention
     elif any(k in q_lower for k in ["underutilized", "underutilization", "vehicles need attention", "under-utilized"]):
@@ -201,7 +249,8 @@ def understand_intent_node(state: AgentState) -> Dict[str, Any]:
         intent = "logistics_analytics"
         actions.append("Identified intent: Logistics KPI & Fleet Performance Analysis")
         tools_to_call.append({"tool": "logistics_analytics_tool", "params": {}})
-        tools_to_call.append({"tool": "cost_calculation_tool", "params": {"fleet_monthly_total": True}})
+        if user_role in {"ADMIN", "LOGISTICS_MANAGER", "ANALYST"}:
+            tools_to_call.append({"tool": "cost_calculation_tool", "params": {"fleet_monthly_total": True}})
 
     # 14. Route Optimization / Corridor Calculation
     elif route_code or any(k in q_lower for k in ["route", "fastest route", "best route", "direction", "navigation", "distance", "path", "corridor", "optimize"]):
@@ -216,7 +265,7 @@ def understand_intent_node(state: AgentState) -> Dict[str, Any]:
         })
 
     # 15. ETA Query
-    elif (shipment_code or "eta" in q_lower) and any(k in q_lower for k in ["eta", "arrival", "delivery time", "estimated delivery", "delivery schedule", "when will", "estimated time", "arrival time"]):
+    elif (shipment_code or "eta" in q_lower or "delivery time" in q_lower) and any(k in q_lower for k in ["eta", "arrival", "delivery time", "estimated delivery", "delivery schedule", "when will", "estimated time", "arrival time"]):
         intent = "eta_calculation"
         target_s = shipment_code or "assigned shipment"
         actions.append(f"Identified intent: ETA Calculation for {target_s}")
@@ -839,6 +888,14 @@ def generate_response_node(state: AgentState) -> Dict[str, Any]:
             assigned_driver_str = shipment_info.get("driver") if shipment_info.get("found") else "Unassigned"
             status_str = r_data.get("status") or "Planned"
 
+            cost_section = ""
+            if route.get("estimated_cost_usd") is not None:
+                cost_section = (
+                    f"#### 💰 **Transportation Cost Breakdown:**\n"
+                    f"- **Total Estimated Cost:** **${route['estimated_cost_usd']} USD**\n"
+                    f"- **Cost per KM:** ${route.get('cost_per_km', 0)}/km\n\n"
+                )
+
             response_text = (
                 f"### 🗺️ Route Optimization & Telemetry: **{route_code_str}**\n\n"
                 f"- **Route Code:** `{route_code_str}`\n"
@@ -852,9 +909,7 @@ def generate_response_node(state: AgentState) -> Dict[str, Any]:
                 f"- **Linked Shipment:** `{shipment_code_str}`\n"
                 f"- **Assigned Vehicle:** `{assigned_vehicle_str}`\n"
                 f"- **Assigned Driver:** `{assigned_driver_str}`\n\n"
-                f"#### 💰 **Transportation Cost Breakdown:**\n"
-                f"- **Total Estimated Cost:** **${route['estimated_cost_usd']} USD**\n"
-                f"- **Cost per KM:** ${route['cost_per_km']}/km\n\n"
+                f"{cost_section}"
                 f"#### **Recommended Corridor vs Alternative:**\n"
                 f"- **Primary:** {route['corridor']} ({route['distance_km']} km, {route['duration_formatted']})\n"
                 f"- **Alternative:** {r_data.get('alternative_routes', [{}])[0].get('corridor', 'Bypass Route')} "
@@ -897,24 +952,39 @@ def generate_response_node(state: AgentState) -> Dict[str, Any]:
                 )
             actions.append("Computed dynamic ETA projection")
 
-    # 15. Shipment Cost
+    # 15. Shipment or Fleet Cost
     elif intent == "shipment_cost":
         c_data = structured_data.get("cost", {})
         if c_data and c_data.get("success"):
-            response_text = (
-                f"### 💰 Transportation Cost Breakdown: **{c_data.get('shipment_code', 'Shipment')}**\n\n"
-                f"- **Total Transportation Cost:** **${c_data.get('total_cost_usd', c_data.get('total_cost', 0)):,.2f} USD**\n"
-                f"- **Distance:** {c_data.get('distance_km', 0)} km\n"
-                f"- **Cost per KM:** ${c_data.get('cost_per_km', 0):.2f}/km\n"
-                f"- **Fuel Cost:** ${c_data.get('fuel_cost', 0):,.2f}\n"
-                f"- **Driver Labor Cost:** ${c_data.get('driver_cost', 0):,.2f}\n"
-                f"- **Tolls & Fees:** ${c_data.get('toll_cost', 0):,.2f}\n"
-                f"- **Maintenance & Depreciation:** ${c_data.get('maintenance_cost', 0):,.2f}\n"
-                f"- **Assigned Vehicle Type:** {c_data.get('vehicle_type', 'Semi-Truck')}"
-            )
-            actions.append(f"Retrieved transportation cost breakdown for {c_data.get('shipment_code')}")
+            if "total_transportation_cost_usd" in c_data:
+                bd = c_data.get("cost_breakdown", {})
+                response_text = (
+                    f"### 💰 Fleet Transportation Cost Estimate ({c_data.get('period', 'Current Period')})\n\n"
+                    f"- **Total Transportation Spend:** **${c_data.get('total_transportation_cost_usd', 0):,.2f} USD**\n"
+                    f"- **Total Tracked Distance:** {c_data.get('total_fleet_distance_km', 0):,.1f} km\n"
+                    f"- **Average Cost per KM:** ${c_data.get('average_cost_per_km_usd', 0):.2f}/km\n\n"
+                    f"#### **Cost Component Breakdown:**\n"
+                    f"- **Fuel Expenses:** ${bd.get('fuel_cost_usd', 0):,.2f}\n"
+                    f"- **Driver Labor:** ${bd.get('driver_labor_usd', 0):,.2f}\n"
+                    f"- **Highway Tolls:** ${bd.get('tolls_usd', 0):,.2f}\n"
+                    f"- **Maintenance & Depreciation:** ${bd.get('maintenance_depreciation_usd', 0):,.2f}"
+                )
+                actions.append("Calculated fleet-wide transportation cost breakdown")
+            else:
+                response_text = (
+                    f"### 💰 Transportation Cost Breakdown: **{c_data.get('shipment_code', 'Estimated Trip')}**\n\n"
+                    f"- **Total Transportation Cost:** **${c_data.get('total_cost_usd', c_data.get('total_cost', 0)):,.2f} USD**\n"
+                    f"- **Distance:** {c_data.get('distance_km', 0)} km\n"
+                    f"- **Cost per KM:** ${c_data.get('cost_per_km', 0):.2f}/km\n"
+                    f"- **Fuel Cost:** ${c_data.get('fuel_cost', 0):,.2f}\n"
+                    f"- **Driver Labor Cost:** ${c_data.get('driver_cost', 0):,.2f}\n"
+                    f"- **Tolls & Fees:** ${c_data.get('toll_cost', 0):,.2f}\n"
+                    f"- **Maintenance & Depreciation:** ${c_data.get('maintenance_cost', 0):,.2f}\n"
+                    f"- **Assigned Vehicle Type:** {c_data.get('vehicle_type', 'Semi-Truck')}"
+                )
+                actions.append(f"Retrieved transportation cost breakdown for {c_data.get('shipment_code', 'route')}")
         else:
-            response_text = f"❌ Could not retrieve transportation cost details for the requested shipment."
+            response_text = f"❌ {c_data.get('error') or 'Could not retrieve transportation cost details for the requested query.'}"
 
     # 16. In-Transit Count
     elif intent == "in_transit_count":
@@ -932,7 +1002,7 @@ def generate_response_node(state: AgentState) -> Dict[str, Any]:
             f"- **Delayed / At-Risk:** {delayed} shipments (Requiring dispatch attention)\n"
             f"- **Delivered:** {delivered} shipments (Successfully completed)\n"
             f"- **Pending / Staging:** {pending} shipments (Awaiting carrier pickup)\n\n"
-            f"- **On-Time Delivery Rate:** **{perf.get('on_time_delivery_rate_pct', 94.2)}%**"
+            f"- **On-Time Delivery Rate:** **{perf.get('on_time_delivery_rate_pct', 0.0)}%**"
         )
         actions.append(f"Retrieved active in-transit shipment count ({in_transit} in-transit)")
 
@@ -941,21 +1011,26 @@ def generate_response_node(state: AgentState) -> Dict[str, Any]:
         perf = structured_data.get("analytics", {}).get("performance_summary", {})
         fleet = structured_data.get("analytics", {}).get("fleet_utilization", {})
         cost = structured_data.get("cost", {})
+        cost_block = ""
+        if cost and cost.get("success"):
+            cost_block = (
+                f"\n\n#### **Financials:**\n"
+                f"- **Total Transportation Spend (MTD):** **${cost.get('total_transportation_cost_usd', 0.0):,.2f} USD**\n"
+                f"- **Average Cost per KM:** ${cost.get('average_cost_per_km_usd', 0.0)}/km\n"
+            )
         response_text = (
             f"### 📊 Fleet Operational Performance Overview\n\n"
             f"#### **Shipment & Delivery Metrics:**\n"
-            f"- **Total Active Shipments:** {perf.get('total_shipments', 35)}\n"
-            f"- **In-Transit:** {perf.get('in_transit_shipments', 14)} | **Delivered:** {perf.get('delivered_shipments', 15)}\n"
-            f"- **Delayed / At-Risk:** {perf.get('delayed_shipments', 4)} / {perf.get('at_risk_shipments', 3)}\n"
-            f"- **On-Time Delivery Rate:** **{perf.get('on_time_delivery_rate_pct', 94.2)}%** (SLA Target: {perf.get('sla_target_pct', 98.5)}%)\n\n"
+            f"- **Total Shipments Tracked:** {perf.get('total_shipments', 0)}\n"
+            f"- **In-Transit:** {perf.get('in_transit_shipments', 0)} | **Delivered:** {perf.get('delivered_shipments', 0)}\n"
+            f"- **Delayed / At-Risk:** {perf.get('delayed_shipments', 0)} / {perf.get('at_risk_shipments', 0)}\n"
+            f"- **On-Time Delivery Rate:** **{perf.get('on_time_delivery_rate_pct', 0.0)}%** (SLA Target: {perf.get('sla_target_pct', 98.5)}%)\n\n"
             f"#### **Fleet Utilization:**\n"
-            f"- **Total Fleet:** {fleet.get('total_vehicles', 12)} vehicles ({fleet.get('available_vehicles', 5)} Available, {fleet.get('active_vehicles', 7)} Active)\n"
-            f"- **Average Fleet Load Utilization:** **{fleet.get('fleet_utilization_pct', 68.5)}%**\n\n"
-            f"#### **Financials:**\n"
-            f"- **Total Transportation Spend (MTD):** **${cost.get('total_transportation_cost_usd', 34250.0):,.2f} USD**\n"
-            f"- **Average Cost per KM:** ${cost.get('average_cost_per_km_usd', 2.15)}/km\n"
+            f"- **Total Fleet:** {fleet.get('total_vehicles', 0)} vehicles ({fleet.get('available_vehicles', 0)} Available, {fleet.get('active_vehicles', 0)} Active)\n"
+            f"- **Average Fleet Load Utilization:** **{fleet.get('fleet_utilization_pct', 0.0)}%**"
+            f"{cost_block}"
         )
-        actions.append("Summarized executive fleet KPIs and cost efficiency")
+        actions.append("Summarized live fleet KPIs from operational database")
 
     # 18. Driver Management
     elif intent == "driver_management":
@@ -1000,6 +1075,25 @@ def generate_response_node(state: AgentState) -> Dict[str, Any]:
             f"predict arrival ETAs, review operational anomalies and alerts, compute transportation costs, or retrieve logistics SOPs."
         )
 
+    # Optional external LLM synthesis strictly grounded in retrieved tool/RAG evidence
+    if llm_provider.active_provider in {"gemini", "openai"} and structured_data:
+        try:
+            synth_prompt = (
+                f"User Role: {user_role}\n"
+                f"User Query: {query}\n"
+                f"Intent: {intent}\n"
+                f"Authoritative Tool Data JSON:\n{json.dumps(structured_data, default=str)[:3000]}\n"
+                f"Draft Baseline Summary:\n{response_text}\n\n"
+                f"Refine the summary cleanly into concise executive Markdown using ONLY numbers, IDs, and facts present above. "
+                f"Preserve all exact IDs (shipment codes, driver codes, vehicle codes, SOP document codes)."
+            )
+            llm_out = llm_provider.generate(synth_prompt, system_message=SYSTEM_PROMPT)
+            if llm_out and len(llm_out.strip()) > 30:
+                response_text = llm_out.strip()
+                actions.append(f"Synthesized response via {llm_provider.active_provider} grounded in tool output")
+        except Exception as exc:
+            logger.warning(f"LLM synthesis skipped, keeping deterministic output: {exc}")
+
     actions.append("Generated structured response with actionable recommendations")
 
     return {
@@ -1008,17 +1102,54 @@ def generate_response_node(state: AgentState) -> Dict[str, Any]:
     }
 
 
+def human_confirmation_node(state: AgentState) -> Dict[str, Any]:
+    query = state["user_query"]
+    actions = list(state.get("actions_performed", []))
+    response_text = (
+        f"### ⚠️ Human-in-the-Loop Confirmation Required\n\n"
+        f"I have detected a request to perform a high-impact operational modification: **\"{query}\"**.\n\n"
+        f"**Safety Guardrail:** To prevent unintended supply chain disruption, cancellation of active shipments, "
+        f"corridor re-routing, and commercial driver reassignments require explicit operator confirmation.\n\n"
+        f"**Recommended Next Step:**\n"
+        f"Please review the proposed operational parameters and confirm: *\"Yes, proceed with execution\"* "
+        f"or specify an alternate dispatch instruction."
+    )
+    actions.append("Halted automatic execution via HITL gate; prompted operator for confirmation")
+    return {
+        "final_response": response_text,
+        "actions_performed": actions,
+    }
+
+
+def route_after_intent(state: AgentState) -> str:
+    if state.get("intent") == "human_confirmation_required":
+        return "human_confirmation"
+    if state.get("tools_to_call"):
+        return "execute_tools"
+    return "generate_response"
+
+
 # ==================== BUILD LANGGRAPH ====================
 
 def build_logi_agent_graph():
     graph = StateGraph(AgentState)
 
     graph.add_node("understand_intent", understand_intent_node)
+    graph.add_node("human_confirmation", human_confirmation_node)
     graph.add_node("execute_tools", execute_tools_node)
     graph.add_node("generate_response", generate_response_node)
 
     graph.set_entry_point("understand_intent")
-    graph.add_edge("understand_intent", "execute_tools")
+    graph.add_conditional_edges(
+        "understand_intent",
+        route_after_intent,
+        {
+            "human_confirmation": "human_confirmation",
+            "execute_tools": "execute_tools",
+            "generate_response": "generate_response",
+        },
+    )
+    graph.add_edge("human_confirmation", END)
     graph.add_edge("execute_tools", "generate_response")
     graph.add_edge("generate_response", END)
 
@@ -1033,12 +1164,14 @@ def process_agent_query(
     user_context: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
     start_time = time.time()
-    
+    history = _load_conversation_history(conversation_id)
+
     initial_state: AgentState = {
         "user_query": user_query,
         "user_role": user_role,
         "conversation_id": conversation_id,
         "user_context": user_context or {},
+        "history": history,
         "intent": None,
         "actions_performed": [],
         "tools_to_call": [],
@@ -1053,6 +1186,17 @@ def process_agent_query(
     elapsed_ms = round((time.time() - start_time) * 1000, 2)
 
     tools_used = [t["tool_name"] for t in final_state.get("tool_results", [])]
+    active_shipment_code = (
+        parse_shipment_code(user_query)
+        or (final_state.get("structured_data") or {}).get("shipment", {}).get("shipment_code")
+    )
+    _save_conversation_turn(
+        conversation_id=conversation_id,
+        query=user_query,
+        intent=final_state.get("intent"),
+        shipment_code=active_shipment_code,
+        response_preview=final_state.get("final_response", ""),
+    )
 
     # Convert RAG sources to standard schema
     sources = []

@@ -44,10 +44,21 @@ def query_policies(
             metadata=r.get("metadata")
         ) for i, r in enumerate(results)
     ]
+    if not chunks:
+        answer = "The available logistics documents do not contain enough information to answer this question."
+    else:
+        top = chunks[0]
+        excerpt = top.content.strip()
+        if len(excerpt) > 650:
+            excerpt = excerpt[:650].rstrip() + "..."
+        answer = (
+            f"Based on {top.title} ({top.document_code}, {top.document_name}, Page {top.page_number}):\n\n"
+            f"{excerpt}"
+        )
     return RAGQueryResponse(
         query=req.query,
         chunks=chunks,
-        answer=f"Retrieved {len(chunks)} grounded policy sections from Supabase pgvector.",
+        answer=answer,
         sources_count=len(chunks)
     )
 

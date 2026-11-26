@@ -243,15 +243,15 @@ def detect_document_access_policy(filename: str, category: str, text: str) -> (s
     if "manager" in fn or "supervisory" in fn or "margin" in fn:
         return "MANAGER", ["Logistics Manager", "Admin"]
 
-    # 3. Dispatcher + Manager + Admin (vehicle policies, fleet loading, cold chain, hazmat regulations)
+    # 3. Dispatcher + Fleet Manager + Manager + Admin (vehicle policies, fleet loading, cold chain, hazmat regulations)
     if "vehicle" in fn or "loading" in fn or "cold" in fn or "reefer" in fn or "hazmat" in fn or category in ["Vehicle Guidelines", "Cold Chain Compliance", "HAZMAT Regulations"]:
-        return "DISPATCHER", ["Dispatcher", "Logistics Manager", "Admin", "Operations Team"]
+        return "DISPATCHER", ["Dispatcher", "Fleet Manager", "Logistics Manager", "Admin", "Operations Team"]
 
     # 4. Public Operational / Driver accessible (driver safety, HOS, delivery procedures, failed delivery policy)
     if "driver" in fn or "safety" in fn or "hos" in fn or "delivery" in fn or "failed" in fn or category in ["Driver Safety & Regulations", "Operations", "Exception Management"]:
-        return "PUBLIC_OPERATIONAL", ["Driver", "Dispatcher", "Logistics Manager", "Admin", "Operations Team"]
+        return "PUBLIC_OPERATIONAL", ["Driver", "Dispatcher", "Fleet Manager", "Analyst", "Logistics Manager", "Admin", "Operations Team"]
 
-    return "PUBLIC_OPERATIONAL", ["Driver", "Dispatcher", "Logistics Manager", "Admin", "Operations Team"]
+    return "PUBLIC_OPERATIONAL", ["Driver", "Dispatcher", "Fleet Manager", "Analyst", "Logistics Manager", "Admin", "Operations Team"]
 
 
 def load_single_document(filepath: str) -> Optional[DocumentDTO]:
