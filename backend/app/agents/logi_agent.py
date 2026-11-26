@@ -108,7 +108,7 @@ def understand_intent_node(state: AgentState) -> Dict[str, Any]:
     intent = "general"
 
     shipment_code = parse_shipment_code(query)
-    if not shipment_code and history and any(p in q_lower for p in [" it ", " its ", "that shipment", "this shipment", "same shipment"]):
+    if not shipment_code and history and re.search(r"\b(it|its|that shipment|this shipment|same shipment)\b", q_lower):
         for turn in reversed(history):
             if turn.get("shipment_code"):
                 shipment_code = turn["shipment_code"]

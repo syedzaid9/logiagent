@@ -38,10 +38,10 @@ services:
     container_name: logiagent-backend
     restart: always
     environment:
-      - ENVIRONMENT=${ENVIRONMENT:-production}
-      - DATABASE_URL=${DATABASE_URL:-postgresql://logiagent:logiagent_secure_pass_2026@postgres:5432/logiagent_db}
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      - DATABASE_URL=${DATABASE_URL:-postgresql://logiagent:${POSTGRES_PASSWORD:-logiagent_secure_pass_2026}@postgres:5432/logiagent_db}
       - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
-      - JWT_SECRET=${JWT_SECRET:-logiagent-super-secret-production-jwt-key-2026-secure}
+      - JWT_SECRET=${JWT_SECRET:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - LLM_PROVIDER=${LLM_PROVIDER:-auto}

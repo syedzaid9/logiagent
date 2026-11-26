@@ -15,6 +15,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy backend application source code
 COPY . .
 
+# Run container as non-root application user
+RUN useradd --create-home --shell /bin/bash appuser && chown -R appuser:appuser /app
+USER appuser
+
 # Expose FastAPI port
 EXPOSE 8000
 

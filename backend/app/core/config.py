@@ -70,8 +70,8 @@ class Settings(BaseSettings):
 
     # Rate Limiting (Requests per minute per IP / User)
     RATE_LIMIT_ENABLED: bool = Field(default=True, validation_alias="RATE_LIMIT_ENABLED")
-    RATE_LIMIT_LOGIN: int = Field(default=60, validation_alias="RATE_LIMIT_LOGIN")
-    RATE_LIMIT_REGISTER: int = Field(default=60, validation_alias="RATE_LIMIT_REGISTER")
+    RATE_LIMIT_LOGIN: int = Field(default=25, validation_alias="RATE_LIMIT_LOGIN")
+    RATE_LIMIT_REGISTER: int = Field(default=30, validation_alias="RATE_LIMIT_REGISTER")
     RATE_LIMIT_AI: int = Field(default=60, validation_alias="RATE_LIMIT_AI")
     RATE_LIMIT_ROUTE_OPTIMIZE: int = Field(default=60, validation_alias="RATE_LIMIT_ROUTE_OPTIMIZE")
     RATE_LIMIT_DEFAULT: int = Field(default=180, validation_alias="RATE_LIMIT_DEFAULT")

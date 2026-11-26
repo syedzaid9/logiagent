@@ -86,16 +86,16 @@ Logistics Operators (Manager | Dispatcher | Fleet | Driver | Analyst | Ops | Adm
 
 ### Core Problems Solved
 - **Real-Time Visibility:** Instant multi-parameter tracking across 36 pre-seeded shipments, 12 vehicles, and 12 commercial drivers spanning 15 distribution centers.
-- **Explainable Anomaly & Delay Prediction:** Machine learning models for delay classification, dynamic ETA calculation, and cost optimization.
-- **Grounded Compliance & Policy Retrieval:** Semantic vector search across 6 company SOP documents (cold chain, detention charges, driver safety, failed deliveries, HAZMAT).
-- **Zero-Hallucination Operations:** Autonomous tool-calling workflow with deterministic fallback execution and full step-by-step reasoning traces.
+- **Explainable Anomaly & Delay Prediction:** Supervised `scikit-learn` models (`GradientBoosting`, `RandomForest`, `Ridge`) calibrated on synthetic corridor telemetry alongside deterministic logistics bounds and cost optimization.
+- **Grounded Compliance & Policy Retrieval:** Semantic vector search across company SOP documents (cold chain, detention charges, driver safety, failed deliveries, HAZMAT) with role-scoped retrieval.
+- **Tool-Grounded Operations Assistant:** Structured LangGraph workflow connecting natural-language queries to live database tools, RAG retrieval, and human-in-the-loop confirmation gates for destructive requests.
 
 ---
 
 ## ✨ Key Features
 
 ### 🔐 Authentication & Access Governance
-- **JWT-Based Authentication:** Secure token generation with password hashing via passlib (`bcrypt`).
+- **JWT-Based Authentication:** Secure HS256 JWT tokens with `jti` blocklist revocation on logout and per-user salted `bcrypt` password hashing.
 - **Granular RBAC System:** 7 distinct system roles with individual permissions mapping to API routes and UI views.
 - **Account Lifecycle & Approval Hierarchy:** User invitation token workflow, activation, approval requirements per role, and suspension safeguards.
 - **Security Middlewares:** Request correlation tracking (`X-Request-ID`), structured logging, security headers (CSP, HSTS, X-Frame-Options), and sliding-window rate limiting.
@@ -122,7 +122,7 @@ Logistics Operators (Manager | Dispatcher | Fleet | Driver | Analyst | Ops | Adm
 
 ### 🤖 LangGraph AI Operations Agent
 - **Intent Parsing & Parameter Extraction:** Automatic identification of shipment codes (`SHP-XXXX`), vehicle IDs (`TRK-XXX`), driver codes (`DRV-XXX`), weights, and query intents.
-- **Multi-Tool Orchestration:** Autonomous execution of 9 specialized logistics tools with role-scoped permission guards.
+- **Multi-Tool Orchestration:** Role-scoped execution of specialized logistics tools with parameter and authorization guards.
 - **Transparent Execution Trace:** Returns structured UI cards alongside a complete step-by-step trace of actions performed and tool execution latencies.
 - **Dual-Engine Architecture:** Integrates Gemini and OpenAI LLMs with an automatic deterministic fallback engine for zero-dependency local operation.
 
@@ -162,7 +162,7 @@ LogiAgent provides a responsive operations cockpit built with React 18, TypeScri
 ---
 
 ### 4. LangGraph AI Operations Assistant
-*Autonomous AI assistant featuring multi-tool execution traces, step-by-step reasoning logs, structured UI telemetry cards, and natural language query resolution.*
+*Tool-grounded AI assistant featuring multi-tool execution traces, step-by-step action logs, structured UI telemetry cards, and natural language query resolution.*
 
 ![LogiAgent AI Assistant](docs/screenshots/ai-assistant.png)
 
@@ -190,7 +190,7 @@ LogiAgent provides a responsive operations cockpit built with React 18, TypeScri
 ---
 
 ### 8. Authentication & Multi-Persona Portal
-*Secure JWT authentication portal with single-click demo persona switching across Admin, Manager, Dispatcher, Fleet, Driver, Analyst, and Ops.*
+*Secure JWT authentication portal supporting all 7 RBAC roles across Admin, Manager, Dispatcher, Fleet, Driver, Analyst, and Ops.*
 
 ![Authentication & Multi-Persona Portal](docs/screenshots/login.png)
 
@@ -297,7 +297,7 @@ sequenceDiagram
     Frontend-->>User: Render role-specific dashboard
 ```
 
-### 2. Autonomous AI Agent Query Flow
+### 2. AI Agent Query Flow (LangGraph Conditional Routing)
 ```mermaid
 sequenceDiagram
     autonumber
@@ -514,11 +514,10 @@ logiagent/
 │   │   ├── services/               # Core business services (Analytics, Cost, Traffic, Risk)
 │   │   └── tools/                  # 9 LangGraph operational tools
 │   ├── data/migrations/            # SQL migration scripts (RBAC, performance, AI intelligence)
-│   ├── tests/                      # Automated test suite (101 unit & integration tests)
+│   ├── tests/                      # Automated test suite (127 unit, RBAC, ML, RAG & agent tests)
 │   ├── Dockerfile                  # Production backend container definition
 │   ├── requirements.txt            # Python dependencies
-│   ├── main.py                     # Direct backend entrypoint
-│   └── verify_all_scenarios.py     # End-to-end AI agent verification script
+│   └── app/main.py                 # FastAPI backend entrypoint
 ├── database/                       # Database migrations & backup recovery strategy
 │   ├── migrations/                 # PostgreSQL / Supabase SQL migrations
 │   └── backup_recovery_strategy.md # Backup & disaster recovery procedures
@@ -571,7 +570,7 @@ logiagent/
 | **Language (Backend)** | Python | 3.12 | Core backend language |
 | **Data Validation** | Pydantic | 2.7.4+ | Request and response schema serialization |
 | **ORM & Database** | SQLAlchemy | 2.0.30+ | Object-relational mapping and SQL query abstraction |
-| **Security & Auth** | passlib + python-jose | 1.7.4 / 3.3.0 | Argon2/Bcrypt password hashing and JWT encoding |
+| **Security & Auth** | bcrypt + python-jose | 5.0 / 3.3.0 | Salted bcrypt password hashing, JWT `jti` revocation |
 | **AI Orchestration** | LangGraph | 0.1.0+ | Stateful agent workflow and tool calling |
 | **Embeddings** | Sentence Transformers | 6.0.1 | Dense vector embedding model (`all-MiniLM-L6-v2`) |
 | **Database Engine** | PostgreSQL / SQLite | 16 / 3.x | Relational storage (Production PostgreSQL / Local SQLite) |
@@ -727,57 +726,41 @@ The database includes pre-seeded user accounts for testing each role:
 | **Supply Chain Analyst** | `analyst@logiagent.io` | `LogiAgent2026!` | KPI trends & cost analytics |
 | **Operations Lead** | `ops@logiagent.io` | `LogiAgent2026!` | Terminal operations & updates |
 
-*(The top navigation bar in the frontend allows instant persona switching for testing).*
+*(Use any of the seeded role accounts above on the sign-in screen to test role-scoped dashboards and RBAC permissions).*
 
 ---
 
 ## 🧪 Testing & Verification
 
-LogiAgent includes an automated test suite covering unit tests, RBAC access control, ML models, RAG vector retrieval, and end-to-end AI agent scenarios.
+LogiAgent includes an automated test suite covering unit tests, security hardening, RBAC access control, Redis fallback caching, ML models (`GradientBoosting`, `RandomForest`, `Ridge`), RAG vector retrieval, and LangGraph AI agent workflows.
 
-### 1. Run Automated Test Suite (106 Tests)
+### 1. Run Automated Test Suite
 ```bash
 # Inside Docker backend container:
 docker compose exec backend pytest -v
 
-# Or locally:
+# Or locally (offline HuggingFace mode when cached):
 cd backend
-pytest -v
+HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 pytest -v
 ```
 
-```text
-================================= test session starts =================================
-collected 106 items
-
-tests/test_agent.py .........................                                  [ 23%]
-tests/test_auth.py .......                                                     [ 30%]
-tests/test_auth_admin_driver.py .....                                          [ 35%]
-tests/test_ml.py ..........                                                    [ 44%]
-tests/test_phase10_hardening.py .............                                  [ 56%]
-tests/test_phase11_ai.py .................                                     [ 72%]
-tests/test_phase9_auth_rbac.py .............                                   [ 84%]
-tests/test_rag.py ......                                                       [ 90%]
-tests/test_rbac_telemetry.py .......                                           [ 97%]
-tests/test_settings.py ...                                                     [100%]
-
-======================== 106 passed, 135 warnings in 8.67s ========================
-```
-
-### 2. Run End-to-End AI Agent Scenario Verification
-With the backend server running, execute the end-to-end verification script:
+### 2. Run Frontend Type-Check & Production Build
 ```bash
-cd backend
-python verify_all_scenarios.py
+cd frontend
+npm run build
 ```
 
-**Verified Scenarios:**
-- `[PASS]` **Scenario 1:** *"Where is shipment SHP-1001?"* → `ShipmentTrackingTool`
-- `[PASS]` **Scenario 2:** *"Show me all delayed shipments."* → `DelayDetectionTool`
-- `[PASS]` **Scenario 3:** *"Which vehicle is available for a 1500 kg shipment?"* → `VehicleAvailabilityTool`
-- `[PASS]` **Scenario 4:** *"Show the driver assigned to SHP-1001."* → `ShipmentTrackingTool`
-- `[PASS]` **Scenario 5:** *"Calculate the estimated delivery time for SHP-1001."* → `ETACalculationTool`
-- `[PASS]` **Scenario 6:** *"What is the failed delivery policy?"* → `RAGPolicyRetriever` (`SOP-LOG-02`)
-- `[PASS]` **Scenario 7:** *"How is our fleet performing?"* → `LogisticsAnalyticsTool` + `CostCalculationTool`
+**Verified Agent NL Scenarios:**
+- `SHP-1001` Tracking: *"Where is shipment SHP-1001?"* → `shipment_tracking_tool`
+- Delayed Shipments: *"Show me all delayed shipments."* → `delay_detection_tool`
+- Payload Matching: *"Which vehicle is available for a 1500 kg shipment?"* → `vehicle_availability_tool`
+- Driver Assignment: *"Who is assigned to shipment SHP-1001?"* → `shipment_tracking_tool`
+- Dynamic ETA: *"Calculate the estimated delivery time for SHP-1001."* → `eta_calculation_tool`
+- SOP Retrieval: *"What is the failed delivery policy?"* → `rag_policy_retriever` (`SOP-LOG-02`)
+- Fleet Performance: *"How is our fleet performing?"* → `logistics_analytics_tool`
+- Transportation Spend: *"Calculate the estimated transportation cost."* → `cost_calculation_tool`
+- Immediate Attention: *"Which shipments require immediate attention?"* → `shipment_risk_tool`
+- Available Vehicles: *"Show me the available vehicles."* → `vehicle_availability_tool`
 
 ---
 
