@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.cache import cache_service
 from app.core.logging_config import setup_logging, logger
 from app.core.database import Base, engine, SessionLocal
 from app.core.middleware import (
@@ -147,6 +148,7 @@ def health_readiness(db: Session = Depends(get_db)):
         return {
             "status": "ready",
             "database": "connected",
+            "redis": "connected" if cache_service.is_redis_connected() else "fallback_memory",
             "environment": settings.ENVIRONMENT,
             "version": settings.VERSION,
             "timestamp": datetime.utcnow().isoformat() + "Z"

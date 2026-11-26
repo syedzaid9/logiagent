@@ -8,10 +8,9 @@ from typing import Optional, Union, Any, Dict
 import bcrypt
 from jose import jwt, JWTError
 from app.core.config import settings
+from app.core.cache import cache_service
 
 _LEGACY_SALT = "logiagent_secure_salt_"
-_REVOKED_TOKENS: Dict[str, float] = {}
-_REVOKED_LOCK = threading.Lock()
 
 def get_password_hash(password: str) -> str:
     """Hash a password with per-user salted bcrypt."""
@@ -70,26 +69,14 @@ def decode_token(token: str) -> Optional[dict]:
         return None
 
 def revoke_token_jti(jti: Optional[str], exp_timestamp: Optional[float] = None) -> None:
-    """Revoke a JWT token ID until its natural expiration."""
+    """Revoke a JWT token ID in Redis (or memory fallback) until its natural expiration."""
     if not jti:
         return
     now = time.time()
-    ttl_expiry = exp_timestamp if (exp_timestamp and exp_timestamp > now) else (now + settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60)
-    with _REVOKED_LOCK:
-        expired_keys = [k for k, v in _REVOKED_TOKENS.items() if v <= now]
-        for k in expired_keys:
-            del _REVOKED_TOKENS[k]
-        _REVOKED_TOKENS[jti] = ttl_expiry
+    ttl_seconds = int(exp_timestamp - now) if (exp_timestamp and exp_timestamp > now) else (settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60)
+    cache_service.set(f"logiagent:revoked:{jti}", "1", ttl_seconds=max(1, ttl_seconds))
 
 def is_token_revoked(jti: Optional[str]) -> bool:
     if not jti:
         return False
-    now = time.time()
-    with _REVOKED_LOCK:
-        exp = _REVOKED_TOKENS.get(jti)
-        if exp is None:
-            return False
-        if exp <= now:
-            del _REVOKED_TOKENS[jti]
-            return False
-        return True
+    return cache_service.get(f"logiagent:revoked:{jti}") is not None

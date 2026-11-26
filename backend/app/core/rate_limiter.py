@@ -4,13 +4,13 @@ from collections import defaultdict, deque
 from typing import Dict, Deque, Optional, Callable
 from fastapi import Request, HTTPException, status
 from app.core.config import settings
+from app.core.cache import cache_service
 from app.core.logging_config import logger
 
 class InMemoryRateLimiter:
     """
-    Thread-safe in-memory sliding window rate limiter.
-    Does not require external infrastructure like Redis for local/monolithic deployment,
-    while maintaining precise request counting within rolling time windows.
+    Thread-safe sliding window rate limiter backed by Redis when connected,
+    with seamless in-memory fallback for single-instance/local development.
     """
     def __init__(self):
         self._lock = threading.Lock()
@@ -23,6 +23,10 @@ class InMemoryRateLimiter:
         """
         if not settings.RATE_LIMIT_ENABLED:
             return True, max_requests, 0
+
+        redis_result = cache_service.check_rate_limit(key, max_requests, window_seconds)
+        if redis_result is not None:
+            return redis_result
 
         now = time.time()
         window_start = now - window_seconds
@@ -46,6 +50,10 @@ class InMemoryRateLimiter:
 
     def reset(self, key: Optional[str] = None):
         """Clears rate limit state (useful in testing)."""
+        if key:
+            cache_service.delete(f"logiagent:ratelimit:{key}")
+        else:
+            cache_service.delete_prefix("logiagent:ratelimit:")
         with self._lock:
             if key:
                 self._requests.pop(key, None)

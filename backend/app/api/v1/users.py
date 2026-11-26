@@ -441,6 +441,80 @@ def activate_user(
     db.refresh(target)
     return build_user_response(target, db)
 
+@router.post("/{user_id}/reject", response_model=UserResponse)
+def reject_user(
+    user_id: int,
+    action: Optional[UserApprovalAction] = None,
+    current_user: User = Depends(require_permission(PERMISSION_USERS_APPROVE)),
+    db: Session = Depends(get_db)
+):
+    """
+    Explicit endpoint to reject a pending user account according to approval hierarchy.
+    """
+    payload = action or UserApprovalAction(approved=False)
+    payload.approved = False
+    return approve_user(user_id=user_id, action=payload, current_user=current_user, db=db)
+
+@router.put("/{user_id}", response_model=UserResponse)
+def update_user(
+    user_id: int,
+    req: UserUpdateRequest,
+    current_user: User = Depends(require_permission(PERMISSION_USERS_MANAGE)),
+    db: Session = Depends(get_db)
+):
+    """
+    Updates a user's profile, role, operational linkage, or active status.
+    """
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"User ID {user_id} not found.")
+
+    if current_user.role in ["Logistics Manager", "Fleet Manager"] and target.role in ["Admin", "Logistics Manager"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Managers cannot modify Admin or Logistics Manager accounts."
+        )
+
+    if req.role is not None:
+        new_role = req.role.strip()
+        if current_user.role != "Admin" and new_role in ["Admin", "Logistics Manager"]:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Role '{current_user.role}' cannot promote users to '{new_role}'."
+            )
+        if target.id == current_user.id and new_role != target.role:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="You cannot change your own role.")
+        role_rec = db.query(Role).filter(Role.name == new_role).first()
+        target.role = new_role
+        if role_rec:
+            target.role_id = role_rec.id
+
+    if req.full_name is not None and req.full_name.strip():
+        target.full_name = req.full_name.strip()
+
+    if req.is_active is not None:
+        if target.id == current_user.id and not req.is_active:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="You cannot deactivate your own account.")
+        target.is_active = req.is_active
+        if not req.is_active and target.account_status == "Active":
+            target.account_status = "Deactivated"
+
+    if req.account_status is not None:
+        if target.id == current_user.id and req.account_status in ["Suspended", "Deactivated"]:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="You cannot suspend or deactivate your own account.")
+        target.account_status = req.account_status
+
+    if req.driver_id is not None:
+        drv = db.query(Driver).filter(Driver.id == req.driver_id).first()
+        if not drv:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Driver ID {req.driver_id} not found.")
+        target.driver_id = drv.id
+
+    target.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(target)
+    return build_user_response(target, db)
+
 @router.get("/policies", response_model=List[ApprovalPolicyResponse])
 def get_approval_policies(
     current_user: User = Depends(require_permission(PERMISSION_USERS_READ)),

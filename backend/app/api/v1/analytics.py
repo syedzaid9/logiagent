@@ -5,6 +5,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Response
 from sqlalchemy.orm import Session
 from app.api.deps import get_db, get_current_user, ensure_driver_profile, require_permission
+from app.core.cache import cache_service
 from app.models.user import User
 from app.models.driver import Driver
 from app.models.vehicle import Vehicle
@@ -123,6 +124,24 @@ def get_analytics_dashboard(
         "driver_id": driver_id,
         "customer_id": customer_id
     }
+    norm_role = normalize_role(current_user.role)
+    if time_range != "custom" and not any(v is not None for v in filters.values()):
+        driver_scope = current_user.driver_id if norm_role == "DRIVER" else "all"
+        cache_key = f"logiagent:analytics:dashboard:{norm_role}:{driver_scope}:{time_range}"
+        cached = cache_service.get_json(cache_key)
+        if cached is not None:
+            return cached
+        data = analytics_service.get_dashboard_analytics(
+            db=db,
+            user=current_user,
+            time_range=time_range,
+            start_date_str=start_date,
+            end_date_str=end_date,
+            filters=filters
+        )
+        cache_service.set_json(cache_key, data, ttl_seconds=30)
+        return data
+
     return analytics_service.get_dashboard_analytics(
         db=db,
         user=current_user,

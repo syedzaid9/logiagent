@@ -6,6 +6,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 from app.core.config import settings
+from app.core.cache import invalidate_analytics_cache
 
 logger = logging.getLogger("logiagent")
 
@@ -69,6 +70,16 @@ class StructuredLoggingMiddleware(BaseHTTPMiddleware):
             response = await call_next(request)
             duration_ms = round((time.time() - start_time) * 1000, 2)
             
+            if response.status_code < 400 and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+                if any(path.startswith(p) for p in (
+                    f"{settings.API_V1_STR}/shipments",
+                    f"{settings.API_V1_STR}/vehicles",
+                    f"{settings.API_V1_STR}/drivers",
+                    f"{settings.API_V1_STR}/routes",
+                    f"{settings.API_V1_STR}/ai",
+                )):
+                    invalidate_analytics_cache()
+
             if not is_health:
                 logger.info(
                     f"[{req_id}] {request.method} {path} -> {response.status_code} ({duration_ms}ms) [IP: {client_ip}]"

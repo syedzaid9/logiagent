@@ -14,30 +14,50 @@ router = APIRouter(prefix="/drivers", tags=["Driver Management"])
 
 ACTIVE_SHIPMENT_STATUSES = ["Assigned", "Picked Up", "In Transit", "Delayed"]
 
-def enrich_driver(d: Driver, db: Session) -> DriverResponse:
+def enrich_driver(
+    d: Driver,
+    db: Session,
+    vehicles_by_id: Optional[dict] = None,
+    active_shipments_by_driver: Optional[dict] = None,
+    completed_counts_by_driver: Optional[dict] = None,
+    locations_by_id: Optional[dict] = None,
+) -> DriverResponse:
     # Query assigned vehicle
-    vehicle = db.query(Vehicle).filter(Vehicle.id == d.current_vehicle_id).first() if d.current_vehicle_id else None
-    
+    if vehicles_by_id is not None:
+        vehicle = vehicles_by_id.get(d.current_vehicle_id) if d.current_vehicle_id else None
+    else:
+        vehicle = db.query(Vehicle).filter(Vehicle.id == d.current_vehicle_id).first() if d.current_vehicle_id else None
+
     # Query active shipments for this driver
-    active_shipments = db.query(Shipment).filter(
-        Shipment.driver_id == d.id,
-        Shipment.status.in_(ACTIVE_SHIPMENT_STATUSES)
-    ).order_by(Shipment.created_at.desc()).all()
-    
+    if active_shipments_by_driver is not None:
+        active_shipments = active_shipments_by_driver.get(d.id, [])
+    else:
+        active_shipments = db.query(Shipment).filter(
+            Shipment.driver_id == d.id,
+            Shipment.status.in_(ACTIVE_SHIPMENT_STATUSES)
+        ).order_by(Shipment.created_at.desc()).all()
+
     # Query delivery counts
-    completed_count = db.query(func.count(Shipment.id)).filter(
-        Shipment.driver_id == d.id,
-        Shipment.status == "Delivered"
-    ).scalar() or 0
-    
+    if completed_counts_by_driver is not None:
+        completed_count = completed_counts_by_driver.get(d.id, 0)
+    else:
+        completed_count = db.query(func.count(Shipment.id)).filter(
+            Shipment.driver_id == d.id,
+            Shipment.status == "Delivered"
+        ).scalar() or 0
+
     active_count = len(active_shipments)
     primary_active = active_shipments[0] if active_shipments else None
-    
+
     origin_name = None
     dest_name = None
     if primary_active:
-        orig = db.query(DeliveryLocation).filter(DeliveryLocation.id == primary_active.origin_id).first()
-        dest = db.query(DeliveryLocation).filter(DeliveryLocation.id == primary_active.destination_id).first()
+        if locations_by_id is not None:
+            orig = locations_by_id.get(primary_active.origin_id)
+            dest = locations_by_id.get(primary_active.destination_id)
+        else:
+            orig = db.query(DeliveryLocation).filter(DeliveryLocation.id == primary_active.origin_id).first()
+            dest = db.query(DeliveryLocation).filter(DeliveryLocation.id == primary_active.destination_id).first()
         origin_name = f"{orig.city}, {orig.state}" if orig else None
         dest_name = f"{dest.city}, {dest.state}" if dest else None
 
@@ -170,7 +190,48 @@ def list_drivers(
         query = query.filter(Driver.hours_of_service_remaining >= min_hos)
 
     drivers = query.order_by(Driver.name.asc()).all()
-    return [enrich_driver(d, db) for d in drivers]
+    if not drivers:
+        return []
+
+    drv_ids = [d.id for d in drivers]
+    veh_ids = [d.current_vehicle_id for d in drivers if d.current_vehicle_id]
+    vehicles_by_id = {v.id: v for v in db.query(Vehicle).filter(Vehicle.id.in_(veh_ids)).all()} if veh_ids else {}
+
+    active_shps = (
+        db.query(Shipment)
+        .filter(Shipment.driver_id.in_(drv_ids), Shipment.status.in_(ACTIVE_SHIPMENT_STATUSES))
+        .order_by(Shipment.created_at.desc())
+        .all()
+    )
+    active_by_driver = {}
+    loc_ids = set()
+    for s in active_shps:
+        active_by_driver.setdefault(s.driver_id, []).append(s)
+        if s.origin_id:
+            loc_ids.add(s.origin_id)
+        if s.destination_id:
+            loc_ids.add(s.destination_id)
+
+    completed_rows = (
+        db.query(Shipment.driver_id, func.count(Shipment.id))
+        .filter(Shipment.driver_id.in_(drv_ids), Shipment.status == "Delivered")
+        .group_by(Shipment.driver_id)
+        .all()
+    )
+    completed_by_driver = {did: cnt for did, cnt in completed_rows if did is not None}
+    locations_by_id = {l.id: l for l in db.query(DeliveryLocation).filter(DeliveryLocation.id.in_(loc_ids)).all()} if loc_ids else {}
+
+    return [
+        enrich_driver(
+            d,
+            db,
+            vehicles_by_id=vehicles_by_id,
+            active_shipments_by_driver=active_by_driver,
+            completed_counts_by_driver=completed_by_driver,
+            locations_by_id=locations_by_id,
+        )
+        for d in drivers
+    ]
 
 
 @router.get("/{driver_code}", response_model=DriverResponse)

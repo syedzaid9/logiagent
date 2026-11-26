@@ -62,8 +62,14 @@ class RouteIntelligenceTool(BaseAgentTool):
                 }
 
             # Run route optimization tool calculation
+            resolved_shipment_code = shipment_code
+            if not resolved_shipment_code and r and r.shipment_id:
+                linked_shp = db.query(Shipment).filter(Shipment.id == r.shipment_id).first()
+                resolved_shipment_code = linked_shp.shipment_code if linked_shp else None
+
             opt_res = route_optimization_tool.execute(
-                shipment_code=shipment_code or (f"SHP-R{r.shipment_id}" if r and r.shipment_id else None),
+                shipment_code=resolved_shipment_code,
+                route_code=r.route_code if r else route_code,
                 origin_id=r.origin_id if r else None,
                 destination_id=r.destination_id if r else None,
                 priority="fastest",
@@ -71,8 +77,9 @@ class RouteIntelligenceTool(BaseAgentTool):
             )
 
             primary = opt_res.get("recommended_route", {})
-            alt = opt_res.get("alternative_route", {})
-            
+            alts = opt_res.get("alternative_routes", [])
+            alt = alts[0] if alts else {}
+
             p_dist = primary.get("distance_km", r.planned_distance_km if r else 500.0)
             a_dist = alt.get("distance_km", p_dist * 1.08)
 
@@ -90,7 +97,7 @@ class RouteIntelligenceTool(BaseAgentTool):
                 "primary_corridor": primary,
                 "alternative_corridor": alt,
                 "cost_comparison": cost_comparison,
-                "optimization_summary": opt_res.get("explanation")
+                "optimization_summary": opt_res.get("recommendation_summary") or opt_res.get("explanation")
             }
         finally:
             db.close()

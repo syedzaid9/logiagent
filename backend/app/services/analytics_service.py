@@ -324,17 +324,28 @@ class AnalyticsService:
                 "status": r.status
             })
 
-        # 9. Customer Analytics (Non-driver)
+        # 9. Customer Analytics (Non-driver, batch cost query to avoid N+1)
         customer_analytics = []
         if norm_role != "DRIVER":
             customers = db.query(Customer).all()
+            customer_cost_map: Dict[int, float] = {}
+            if can_view_financials and cost_shipment_ids:
+                cost_rows = (
+                    db.query(Shipment.customer_id, func.sum(TransportationCost.total_cost))
+                    .join(TransportationCost, TransportationCost.shipment_id == Shipment.id)
+                    .filter(Shipment.id.in_(cost_shipment_ids))
+                    .group_by(Shipment.customer_id)
+                    .all()
+                )
+                customer_cost_map = {cid: float(total or 0.0) for cid, total in cost_rows if cid is not None}
+
             for c in customers:
                 c_shipments = [s for s in shipments if s.customer_id == c.id]
                 if c_shipments:
                     c_del = sum(1 for s in c_shipments if s.status == "Delivered")
                     c_delayed = sum(1 for s in c_shipments if s.delay_minutes and s.delay_minutes > 0)
                     c_on_time = round(((len(c_shipments) - c_delayed) / len(c_shipments)) * 100.0, 1)
-                    c_cost = sum(float(db.query(TransportationCost.total_cost).filter(TransportationCost.shipment_id == s.id).scalar() or 0.0) for s in c_shipments)
+                    c_cost = customer_cost_map.get(c.id, 0.0)
                     customer_analytics.append({
                         "customer_id": c.id,
                         "customer_code": c.customer_code,

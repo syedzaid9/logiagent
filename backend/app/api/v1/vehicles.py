@@ -12,20 +12,36 @@ from app.schemas.vehicle import VehicleCreate, VehicleUpdate, VehicleResponse, F
 
 router = APIRouter(prefix="/vehicles", tags=["Vehicle Fleet Management"])
 
-def enrich_vehicle(v: Vehicle, db: Session) -> VehicleResponse:
-    driver = db.query(Driver).filter(Driver.id == v.driver_id).first() if v.driver_id else None
-    
+def enrich_vehicle(
+    v: Vehicle,
+    db: Session,
+    drivers_by_id: Optional[dict] = None,
+    active_shipment_by_vehicle: Optional[dict] = None,
+    locations_by_id: Optional[dict] = None,
+) -> VehicleResponse:
+    if drivers_by_id is not None:
+        driver = drivers_by_id.get(v.driver_id) if v.driver_id else None
+    else:
+        driver = db.query(Driver).filter(Driver.id == v.driver_id).first() if v.driver_id else None
+
     # Check for active shipment assignment
-    active_shipment = db.query(Shipment).filter(
-        Shipment.vehicle_id == v.id,
-        Shipment.status.in_(["Assigned", "In Transit", "Delayed", "Picked Up"])
-    ).first()
+    if active_shipment_by_vehicle is not None:
+        active_shipment = active_shipment_by_vehicle.get(v.id)
+    else:
+        active_shipment = db.query(Shipment).filter(
+            Shipment.vehicle_id == v.id,
+            Shipment.status.in_(["Assigned", "In Transit", "Delayed", "Picked Up"])
+        ).first()
 
     origin_hub = None
     destination_hub = None
     if active_shipment:
-        orig = db.query(DeliveryLocation).filter(DeliveryLocation.id == active_shipment.origin_id).first()
-        dest = db.query(DeliveryLocation).filter(DeliveryLocation.id == active_shipment.destination_id).first()
+        if locations_by_id is not None:
+            orig = locations_by_id.get(active_shipment.origin_id)
+            dest = locations_by_id.get(active_shipment.destination_id)
+        else:
+            orig = db.query(DeliveryLocation).filter(DeliveryLocation.id == active_shipment.origin_id).first()
+            dest = db.query(DeliveryLocation).filter(DeliveryLocation.id == active_shipment.destination_id).first()
         origin_hub = f"{orig.name}, {orig.city}" if orig else None
         destination_hub = f"{dest.name}, {dest.city}" if dest else None
 
@@ -113,15 +129,45 @@ def list_vehicles(
         )
 
     vehicles = query.order_by(Vehicle.vehicle_code.asc()).all()
-    
-    results = []
-    for v in vehicles:
-        remaining_cap = max(0.0, v.max_capacity_kg - v.current_load_kg)
-        if min_capacity_kg is not None and remaining_cap < min_capacity_kg:
-            continue
-        results.append(enrich_vehicle(v, db))
-        
-    return results
+    filtered_vehicles = [
+        v for v in vehicles
+        if min_capacity_kg is None or max(0.0, v.max_capacity_kg - v.current_load_kg) >= min_capacity_kg
+    ]
+    if not filtered_vehicles:
+        return []
+
+    veh_ids = [v.id for v in filtered_vehicles]
+    drv_ids = [v.driver_id for v in filtered_vehicles if v.driver_id]
+    drivers_by_id = {d.id: d for d in db.query(Driver).filter(Driver.id.in_(drv_ids)).all()} if drv_ids else {}
+    active_shps = (
+        db.query(Shipment)
+        .filter(
+            Shipment.vehicle_id.in_(veh_ids),
+            Shipment.status.in_(["Assigned", "In Transit", "Delayed", "Picked Up"])
+        )
+        .all()
+    )
+    active_by_veh = {}
+    loc_ids = set()
+    for s in active_shps:
+        if s.vehicle_id not in active_by_veh:
+            active_by_veh[s.vehicle_id] = s
+        if s.origin_id:
+            loc_ids.add(s.origin_id)
+        if s.destination_id:
+            loc_ids.add(s.destination_id)
+    locations_by_id = {l.id: l for l in db.query(DeliveryLocation).filter(DeliveryLocation.id.in_(loc_ids)).all()} if loc_ids else {}
+
+    return [
+        enrich_vehicle(
+            v,
+            db,
+            drivers_by_id=drivers_by_id,
+            active_shipment_by_vehicle=active_by_veh,
+            locations_by_id=locations_by_id,
+        )
+        for v in filtered_vehicles
+    ]
 
 @router.get("/{vehicle_code}", response_model=VehicleResponse)
 def get_vehicle(

@@ -41,9 +41,10 @@ class SupabasePgVectorStore:
                     logger.info("[SupabasePgVectorStore] Upgrading legacy document_chunks table schema to pgvector...")
 
             if recreate_rag_tables:
-                DocumentChunk.__table__.drop(bind=engine, checkfirst=True)
-                if "documents" in existing_tables:
-                    Document.__table__.drop(bind=engine, checkfirst=True)
+                logger.warning(
+                    "[SupabasePgVectorStore] Legacy document_chunks schema detected; "
+                    "non-destructive mode active (skipping table drop). Run explicit migration if needed."
+                )
 
             Document.__table__.create(bind=engine, checkfirst=True)
             DocumentChunk.__table__.create(bind=engine, checkfirst=True)
