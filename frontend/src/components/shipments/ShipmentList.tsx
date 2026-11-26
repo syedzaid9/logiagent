@@ -4,6 +4,7 @@ import { Shipment, Customer } from '../../types';
 import { StatusBadge } from './StatusBadge';
 import { ShipmentDetailModal } from './ShipmentDetailModal';
 import { CreateShipmentModal } from './CreateShipmentModal';
+import { PermissionGate } from '../common/PermissionGate';
 import { 
   Package, 
   Search, 
@@ -232,14 +233,16 @@ export const ShipmentList: React.FC<ShipmentListProps> = ({ onViewRoute, onAskAI
             <span>Refresh</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setIsCreateModalOpen(true)}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white shadow-2xs transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Create Shipment</span>
-          </button>
+          <PermissionGate permission="shipments:create">
+            <button
+              type="button"
+              onClick={() => setIsCreateModalOpen(true)}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white shadow-2xs transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Create Shipment</span>
+            </button>
+          </PermissionGate>
         </div>
       </div>
 

@@ -11,14 +11,15 @@ import { LogisticsManagerDashboard } from './LogisticsManagerDashboard';
 interface DashboardOverviewProps {
   onNavigate: (tab: string) => void;
   onViewRoute?: (code: string) => void;
+  onAskAI?: (prompt: string) => void;
 }
 
-export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate, onViewRoute }) => {
+export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate, onViewRoute, onAskAI }) => {
   const { role } = useAuth();
 
   switch (role) {
     case 'Driver':
-      return <DriverDashboard onNavigate={onNavigate} />;
+      return <DriverDashboard onNavigate={onNavigate} onAskAI={onAskAI} />;
     case 'Dispatcher':
       return <DispatcherDashboard onNavigate={onNavigate} onViewRoute={onViewRoute} />;
     case 'Admin':

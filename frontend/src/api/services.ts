@@ -21,6 +21,10 @@ import {
 } from '../types';
 
 
+const metaEnv = (import.meta as any).env || {};
+const BASE_URL = (metaEnv.VITE_API_BASE_URL ? `${metaEnv.VITE_API_BASE_URL.replace(/\/$/, '')}/api/v1` : '/api/v1');
+const HEALTH_ROOT_URL = metaEnv.VITE_API_BASE_URL ? metaEnv.VITE_API_BASE_URL.replace(/\/$/, '') : '';
+
 export const api = {
   // Auth
   login: async (email: string, password: string) => {
@@ -355,6 +359,33 @@ export const api = {
   },
   getAnalyticsInsights: async () => {
     return apiRequest<{ insights: any[]; total_insights: number }>('/analytics/insights');
+  },
+  downloadAnalyticsCSV: async (timeRange: string = '30d') => {
+    const token = localStorage.getItem('logiagent_token');
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    const response = await fetch(`${BASE_URL}/analytics/export?time_range=${encodeURIComponent(timeRange)}`, {
+      method: 'GET',
+      headers,
+    });
+    if (!response.ok) {
+      const errJson = await response.json().catch(() => ({}));
+      throw new Error(errJson?.detail || errJson?.error?.message || `Export failed (${response.status})`);
+    }
+    const blob = await response.blob();
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `logiagent_analytics_${timeRange}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+  },
+  getSystemHealthReady: async () => {
+    const res = await fetch(`${HEALTH_ROOT_URL}/health/ready`);
+    if (!res.ok) throw new Error(`Health probe failed (${res.status})`);
+    return res.json();
   },
 
   // Notifications

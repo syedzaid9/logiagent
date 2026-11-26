@@ -64,6 +64,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     refreshUser();
+    const handleUnauthorized = () => {
+      localStorage.removeItem('logiagent_token');
+      setUser(null);
+      setToken(null);
+      setIsLoading(false);
+    };
+    window.addEventListener('logiagent:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('logiagent:unauthorized', handleUnauthorized);
   }, [refreshUser]);
 
   const login = async (email: string, password: string): Promise<User> => {

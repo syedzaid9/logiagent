@@ -8,6 +8,7 @@ import { ErrorState } from '../common/ErrorState';
 import { ShipmentStatusChart } from './ShipmentStatusChart';
 import { FleetUtilizationChart } from './FleetUtilizationChart';
 import { QuickActionGroup } from '../common/QuickAction';
+import { PermissionGate } from '../common/PermissionGate';
 import {
   BarChart3,
   TrendingUp,
@@ -54,8 +55,12 @@ export const AnalystDashboard: React.FC<AnalystDashboardProps> = ({ onNavigate }
     loadData();
   }, [timeRange]);
 
-  const handleExportCSV = () => {
-    window.open(`/api/v1/analytics/export?time_range=${timeRange}`, '_blank');
+  const handleExportCSV = async () => {
+    try {
+      await api.downloadAnalyticsCSV(timeRange);
+    } catch (err: any) {
+      alert(err?.message || 'Unable to export analytics CSV.');
+    }
   };
 
   if (loading && !analytics) {
@@ -146,13 +151,15 @@ export const AnalystDashboard: React.FC<AnalystDashboardProps> = ({ onNavigate }
               <option value="90d">Last 90 Days</option>
             </select>
 
-            <button
-              onClick={handleExportCSV}
-              className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold border border-slate-200 shadow-2xs transition-colors cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 text-slate-500" />
-              <span>Export CSV</span>
-            </button>
+            <PermissionGate permission="analytics:export">
+              <button
+                onClick={handleExportCSV}
+                className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold border border-slate-200 shadow-2xs transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-slate-500" />
+                <span>Export CSV</span>
+              </button>
+            </PermissionGate>
           </div>
         }
       />
@@ -161,18 +168,18 @@ export const AnalystDashboard: React.FC<AnalystDashboardProps> = ({ onNavigate }
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <KPICard
           title="On-Time Delivery Rate"
-          value={`${kpis?.on_time_delivery_rate_pct ?? (kpis as any)?.on_time_delivery_rate ?? 94.2}%`}
+          value={`${kpis?.on_time_delivery_rate_pct ?? 0}%`}
           subtitle="SLA Benchmark: 92.0%"
           icon={TrendingUp}
           iconColor="text-emerald-600"
           bgColor="bg-emerald-50"
-          trend="Target Exceeded"
-          trendUp={true}
+          trend={(kpis?.on_time_delivery_rate_pct ?? 0) >= 92 ? 'Target Exceeded' : 'Below SLA'}
+          trendUp={(kpis?.on_time_delivery_rate_pct ?? 0) >= 92}
         />
 
         <KPICard
           title="Average Delay Variance"
-          value={`${kpis?.average_delay_minutes ?? 18} min`}
+          value={`${kpis?.average_delay_minutes ?? 0} min`}
           subtitle="Per affected shipment"
           icon={Clock}
           iconColor="text-amber-600"
@@ -181,19 +188,19 @@ export const AnalystDashboard: React.FC<AnalystDashboardProps> = ({ onNavigate }
 
         <KPICard
           title="Network Cost Efficiency"
-          value={`$${kpis?.average_cost_per_km ?? 2.14} / km`}
-          subtitle="Estimated operational rate"
+          value={`$${kpis?.average_cost_per_km ?? 0} / km`}
+          subtitle="Live operational rate"
           icon={DollarSign}
           iconColor="text-blue-600"
           bgColor="bg-blue-50"
-          trend="Stable"
+          trend="Live Telemetry"
           trendUp={true}
         />
 
         <KPICard
           title="Total Cargo Analyzed"
-          value={kpis?.total_shipments ?? 36}
-          subtitle={`${kpis?.delayed_shipments ?? 3} delay exceptions`}
+          value={kpis?.total_shipments ?? 0}
+          subtitle={`${kpis?.delayed_shipments ?? 0} delay exceptions`}
           icon={FileText}
           iconColor="text-indigo-600"
           bgColor="bg-indigo-50"
@@ -218,24 +225,24 @@ export const AnalystDashboard: React.FC<AnalystDashboardProps> = ({ onNavigate }
           </div>
 
           <div className="space-y-3">
-            {(analytics?.delay_root_causes || [
-              { reason: 'Highway Congestion & Construction', count: 4, percentage: 44.4 },
-              { reason: 'Severe Weather / Storms', count: 3, percentage: 33.3 },
-              { reason: 'Terminal / Staging Queue', count: 2, percentage: 22.2 },
-            ]).map((item, idx) => (
-              <div key={idx} className="space-y-1.5">
-                <div className="flex justify-between text-xs font-medium text-slate-700">
-                  <span>{item.reason}</span>
-                  <span className="font-semibold text-slate-900">{item.count} events ({item.percentage}%)</span>
+            {(analytics?.delay_root_causes?.length ? analytics.delay_root_causes : []).length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-400">No delay root causes recorded in this window.</div>
+            ) : (
+              analytics!.delay_root_causes.map((item, idx) => (
+                <div key={idx} className="space-y-1.5">
+                  <div className="flex justify-between text-xs font-medium text-slate-700">
+                    <span>{item.reason}</span>
+                    <span className="font-semibold text-slate-900">{item.count} events ({item.percentage}%)</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-amber-500 to-rose-500 rounded-full"
+                      style={{ width: `${item.percentage}%` }}
+                    />
+                  </div>
                 </div>
-                <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                  <div
-                    className="h-full bg-gradient-to-r from-amber-500 to-rose-500 rounded-full"
-                    style={{ width: `${item.percentage}%` }}
-                  />
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
 
@@ -249,25 +256,24 @@ export const AnalystDashboard: React.FC<AnalystDashboardProps> = ({ onNavigate }
           </div>
 
           <div className="space-y-3">
-            {(analytics?.cost_breakdown || [
-              { category: 'Driver Labor & Allowances', amount: 38200, percentage: 50 },
-              { category: 'Fuel & Highway Energy', amount: 26500, percentage: 35 },
-              { category: 'Maintenance & Tire Wear', amount: 9800, percentage: 13 },
-              { category: 'Highway Tolls & Accessorials', amount: 1940, percentage: 2 },
-            ]).map((c, idx) => (
-              <div key={idx} className="space-y-1.5">
-                <div className="flex justify-between text-xs font-medium text-slate-700">
-                  <span>{c.category}</span>
-                  <span className="font-semibold text-slate-900">${c.amount.toLocaleString()} ({c.percentage}%)</span>
+            {(analytics?.cost_breakdown?.length ? analytics.cost_breakdown : []).length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-400">No cost breakdown records available for this window.</div>
+            ) : (
+              analytics!.cost_breakdown.map((c, idx) => (
+                <div key={idx} className="space-y-1.5">
+                  <div className="flex justify-between text-xs font-medium text-slate-700">
+                    <span>{c.category}</span>
+                    <span className="font-semibold text-slate-900">${c.amount.toLocaleString()} ({c.percentage}%)</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                    <div
+                      className="h-full bg-blue-600 rounded-full"
+                      style={{ width: `${c.percentage}%` }}
+                    />
+                  </div>
                 </div>
-                <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                  <div
-                    className="h-full bg-blue-600 rounded-full"
-                    style={{ width: `${c.percentage}%` }}
-                  />
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       </div>

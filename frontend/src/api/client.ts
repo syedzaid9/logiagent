@@ -29,6 +29,10 @@ export async function apiRequest<T>(
   }
 
   if (!response.ok) {
+    if (response.status === 401 && !endpoint.startsWith('/auth/login') && !endpoint.startsWith('/auth/register')) {
+      localStorage.removeItem('logiagent_token');
+      window.dispatchEvent(new CustomEvent('logiagent:unauthorized'));
+    }
     const errorData = await response.json().catch(() => ({}));
     const message = 
       (typeof errorData.error === 'object' && errorData.error?.message) ||

@@ -40,10 +40,12 @@ export interface PermissionInfo {
 
 export interface ApprovalPolicy {
   id: number;
-  role: UserRole;
+  role?: UserRole;
+  role_name?: UserRole;
   requires_approval: boolean;
-  approver_role: UserRole;
-  auto_provision: boolean;
+  approver_role?: UserRole;
+  allowed_approver_roles?: string[];
+  auto_provision?: boolean;
   description?: string;
   created_at?: string;
   updated_at?: string;

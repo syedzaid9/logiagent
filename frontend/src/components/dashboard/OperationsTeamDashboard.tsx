@@ -103,10 +103,20 @@ export const OperationsTeamDashboard: React.FC<OperationsTeamDashboardProps> = (
   const kpis = analytics!.kpis;
 
   const opsTasks = [
-    { id: '1', title: 'Verify Staging Clearance for SHP-1004', priority: 'HIGH', entity: 'SHP-1004', status: 'Pending Review' },
-    { id: '2', title: 'Carrier Contact Confirmation (Failed Delivery Policy SOP-LOG-02)', priority: 'HIGH', entity: 'SHP-1008', status: 'In Progress' },
-    { id: '3', title: 'Midwest Highway Weather Re-Routing Check', priority: 'MEDIUM', entity: 'RTE-1003', status: 'Pending' },
-    { id: '4', title: 'Volvo VNL 860 Reefer Preventive Temperature Check', priority: 'MEDIUM', entity: 'TRK-102', status: 'Scheduled' },
+    ...delayedShipments.slice(0, 3).map((s) => ({
+      id: `shp-${s.shipment_code}`,
+      title: `Resolve Delay Exception: ${s.shipment_code} (${s.delay_reason || `${s.delay_minutes}m delay`})`,
+      priority: s.delay_risk_level === 'Critical' || s.delay_minutes >= 60 ? 'HIGH' : 'MEDIUM',
+      entity: s.shipment_code,
+      status: s.status,
+    })),
+    ...alerts.slice(0, Math.max(1, 4 - Math.min(3, delayedShipments.length))).map((a) => ({
+      id: `alt-${a.id}`,
+      title: a.title,
+      priority: a.severity === 'CRITICAL' || a.severity === 'HIGH' ? 'HIGH' : 'MEDIUM',
+      entity: a.entity_id,
+      status: a.status === 'active' ? 'Action Required' : a.status,
+    })),
   ];
 
   const opsActions = [

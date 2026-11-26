@@ -31,6 +31,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateToUser
   const [users, setUsers] = useState<User[]>([]);
   const [policies, setPolicies] = useState<ApprovalPolicy[]>([]);
   const [healthStatus, setHealthStatus] = useState<any>(null);
+  const [ragDocsCount, setRagDocsCount] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -39,18 +40,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateToUser
     else setIsRefreshing(true);
 
     try {
-      const [uRes, pRes] = await Promise.all([
+      const [uRes, pRes, hRes, docsRes] = await Promise.all([
         api.getUsers(),
         api.getApprovalPolicies(),
+        api.getSystemHealthReady().catch(() => null),
+        api.getRAGDocuments().catch(() => []),
       ]);
       setUsers(uRes);
       setPolicies(pRes);
-      setHealthStatus({
-        api: 'healthy',
-        database: 'connected',
-        rag_vector: 'operational',
-        ml_predictors: 'online'
-      });
+      setHealthStatus(hRes);
+      setRagDocsCount(Array.isArray(docsRes) ? docsRes.length : 0);
     } catch (err) {
       console.error('Failed to load admin metrics:', err);
     } finally {
@@ -203,8 +202,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateToUser
               <Activity className="w-4 h-4 text-emerald-600" />
               <span>Platform Infrastructure Health</span>
             </h3>
-            <span className="text-[10px] font-mono text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 font-bold">
-              100% OPERATIONAL
+            <span className={`text-[10px] font-mono px-2 py-0.5 rounded-md border font-bold ${
+              healthStatus?.status === 'ready'
+                ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                : 'text-amber-700 bg-amber-50 border-amber-200'
+            }`}>
+              {healthStatus?.status === 'ready' ? 'OPERATIONAL' : 'PROBING / FALLBACK'}
             </span>
           </div>
 
@@ -212,31 +215,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigateToUser
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 flex items-center justify-between">
               <div>
                 <span className="font-semibold text-slate-800">FastAPI Application Server</span>
-                <div className="text-[11px] text-slate-500">Uvicorn Async Worker • Rate Limiter Active</div>
+                <div className="text-[11px] text-slate-500">
+                  Env: {healthStatus?.environment || 'unknown'} • Redis: {healthStatus?.redis || 'checking'}
+                </div>
               </div>
-              <StatusBadge status="Healthy" />
+              <StatusBadge status={healthStatus?.status === 'ready' ? 'Healthy' : 'Degraded'} />
             </div>
 
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 flex items-center justify-between">
               <div>
-                <span className="font-semibold text-slate-800">Supabase PostgreSQL & pgvector</span>
-                <div className="text-[11px] text-slate-500">Connection Pool Stable • Schema V11</div>
+                <span className="font-semibold text-slate-800">Database & Vector Store</span>
+                <div className="text-[11px] text-slate-500">
+                  DB: {healthStatus?.database || 'disconnected'} • Version {healthStatus?.version || '1.0.0'}
+                </div>
               </div>
-              <StatusBadge status="Online" />
+              <StatusBadge status={healthStatus?.database === 'connected' ? 'Online' : 'Offline'} />
             </div>
 
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 flex items-center justify-between">
               <div>
                 <span className="font-semibold text-slate-800">RAG Document & Vector Embeddings</span>
-                <div className="text-[11px] text-slate-500">10 Policy Documents Indexed</div>
+                <div className="text-[11px] text-slate-500">
+                  {ragDocsCount !== null ? `${ragDocsCount} Policy Documents Indexed` : 'Loading index count...'}
+                </div>
               </div>
-              <StatusBadge status="Active" />
+              <StatusBadge status={ragDocsCount && ragDocsCount > 0 ? 'Active' : 'Empty'} />
             </div>
 
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 flex items-center justify-between">
               <div>
                 <span className="font-semibold text-slate-800">ML Delay, ETA & Cost Engines</span>
-                <div className="text-[11px] text-slate-500">Delay Predictor • Cost Optimizer Ready</div>
+                <div className="text-[11px] text-slate-500">GradientBoosting & RandomForest Predictors</div>
               </div>
               <StatusBadge status="Ready" />
             </div>

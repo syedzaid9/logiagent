@@ -111,7 +111,7 @@ export const LogisticsManagerDashboard: React.FC<LogisticsManagerDashboardProps>
   const vehicleUtilization = analytics!.vehicle_utilization;
 
   const highRiskCount = aiSummary?.high_risk_shipments_count ?? kpis.delayed_shipments ?? 0;
-  const totalCost = kpis.total_cost ?? 76440;
+  const totalCost = kpis.total_transportation_cost ?? kpis.total_cost ?? 0;
 
   // AI Insights generated from real summary
   const aiInsights: AIInsightItem[] = [

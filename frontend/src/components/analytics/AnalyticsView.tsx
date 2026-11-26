@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../../api/services';
 import { AnalyticsDashboard, OperationalInsightItem } from '../../types';
 import { useAuth } from '../../context/AuthContext';
+import { PermissionGate } from '../common/PermissionGate';
 import { 
   ResponsiveContainer, 
   AreaChart, 
@@ -64,10 +65,12 @@ export const AnalyticsView: React.FC = () => {
     loadData(timeRange, statusFilter);
   }, [timeRange, statusFilter]);
 
-  const handleExportCSV = () => {
-    const token = localStorage.getItem('logiagent_token');
-    const url = `http://127.0.0.1:8000/api/v1/analytics/export?time_range=${timeRange}`;
-    window.open(url, '_blank');
+  const handleExportCSV = async () => {
+    try {
+      await api.downloadAnalyticsCSV(timeRange);
+    } catch (err: any) {
+      alert(err?.message || 'Unable to export analytics CSV.');
+    }
   };
 
   if (loading && !dashboard) {
@@ -187,13 +190,15 @@ export const AnalyticsView: React.FC = () => {
           </button>
 
           {/* Export CSV */}
-          <button
-            onClick={handleExportCSV}
-            className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
-          >
-            <Download className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Export CSV</span>
-          </button>
+          <PermissionGate permission="analytics:export">
+            <button
+              onClick={handleExportCSV}
+              className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Export CSV</span>
+            </button>
+          </PermissionGate>
         </div>
       </div>
 
@@ -204,7 +209,7 @@ export const AnalyticsView: React.FC = () => {
           { id: 'delays', label: 'Delays & Root Causes', icon: AlertTriangle },
           { id: 'fleet', label: 'Fleet & Capacity', icon: Truck },
           { id: 'routes', label: 'Corridor Efficiency', icon: MapPin },
-          ...(role !== 'Driver' && role !== 'Dispatcher' ? [{ id: 'costs', label: 'Cost Intelligence', icon: DollarSign }] : []),
+          ...(['Admin', 'Logistics Manager', 'Analyst'].includes(role || '') ? [{ id: 'costs', label: 'Cost Intelligence', icon: DollarSign }] : []),
           { id: 'insights', label: `Bottlenecks (${operational_insights?.length || 0})`, icon: AlertOctagon },
           ...(role !== 'Driver' ? [{ id: 'customers', label: 'Customer Volume', icon: Users }] : [])
         ].map((tab: any) => {

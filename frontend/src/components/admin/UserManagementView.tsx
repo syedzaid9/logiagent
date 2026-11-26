@@ -578,7 +578,7 @@ export const UserManagementView: React.FC = () => {
           {policies.map((pol) => (
             <div key={pol.id} className="bg-slate-50/80 border border-slate-200 rounded-xl p-3.5 shadow-2xs">
               <div className="flex items-center justify-between mb-2">
-                <span className="font-bold text-slate-900 text-xs">{pol.role}</span>
+                <span className="font-bold text-slate-900 text-xs">{pol.role_name || pol.role}</span>
                 <span
                   className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
                     pol.requires_approval ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -588,7 +588,12 @@ export const UserManagementView: React.FC = () => {
                 </span>
               </div>
               <div className="text-[11px] text-slate-600 space-y-1">
-                <div>Approver: <span className="text-slate-800 font-semibold">{pol.approver_role}</span></div>
+                <div>
+                  Approver:{' '}
+                  <span className="text-slate-800 font-semibold">
+                    {pol.allowed_approver_roles?.length ? pol.allowed_approver_roles.join(', ') : (pol.approver_role || 'Admin')}
+                  </span>
+                </div>
                 <div className="text-[10px] text-slate-500">{pol.description}</div>
               </div>
             </div>

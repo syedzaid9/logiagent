@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../api/services';
+import { PermissionGate } from '../common/PermissionGate';
 import { 
   RouteItem, 
   RouteStats, 
@@ -265,22 +266,26 @@ export const RouteVisualizerMap: React.FC<RouteVisualizerProps> = ({
         </div>
 
         <div className="flex items-center gap-2.5">
-          <button
-            onClick={() => handleOpenOptimize()}
-            disabled={!selectedRoute}
-            className="px-3.5 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-semibold rounded-lg shadow-2xs flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Optimize Route</span>
-          </button>
+          <PermissionGate permission="routes:optimize">
+            <button
+              onClick={() => handleOpenOptimize()}
+              disabled={!selectedRoute}
+              className="px-3.5 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-semibold rounded-lg shadow-2xs flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Optimize Route</span>
+            </button>
+          </PermissionGate>
 
-          <button
-            onClick={() => setIsCreateModalOpen(true)}
-            className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg shadow-2xs flex items-center gap-1.5 transition-all cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Plan Route</span>
-          </button>
+          <PermissionGate permission="routes:create">
+            <button
+              onClick={() => setIsCreateModalOpen(true)}
+              className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg shadow-2xs flex items-center gap-1.5 transition-all cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Plan Route</span>
+            </button>
+          </PermissionGate>
 
           <button
             onClick={loadData}

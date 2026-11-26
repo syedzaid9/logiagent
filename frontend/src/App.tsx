@@ -91,6 +91,7 @@ export const App: React.FC = () => {
             <DashboardOverview 
               onNavigate={handleNavigate} 
               onViewRoute={handleInspectRoute}
+              onAskAI={handleAskAI}
             />
           )}
 

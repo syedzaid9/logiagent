@@ -4,6 +4,7 @@ import { Vehicle, FleetStats } from '../../types';
 import { CreateVehicleModal } from './CreateVehicleModal';
 import { EditVehicleModal } from './EditVehicleModal';
 import { VehicleDetailModal } from './VehicleDetailModal';
+import { PermissionGate } from '../common/PermissionGate';
 import { 
   Truck, 
   Fuel, 
@@ -183,14 +184,16 @@ export const VehicleGrid: React.FC<VehicleGridProps> = ({
             <span>Refresh Fleet</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setIsCreateModalOpen(true)}
-            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add Vehicle</span>
-          </button>
+          <PermissionGate permission="vehicles:create">
+            <button
+              type="button"
+              onClick={() => setIsCreateModalOpen(true)}
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Vehicle</span>
+            </button>
+          </PermissionGate>
         </div>
       </div>
 

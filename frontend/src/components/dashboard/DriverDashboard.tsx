@@ -28,9 +28,10 @@ import {
 
 interface DriverDashboardProps {
   onNavigate?: (tab: string) => void;
+  onAskAI?: (prompt: string) => void;
 }
 
-export const DriverDashboard: React.FC<DriverDashboardProps> = ({ onNavigate }) => {
+export const DriverDashboard: React.FC<DriverDashboardProps> = ({ onNavigate, onAskAI }) => {
   const { user } = useAuth();
   const [data, setData] = useState<DriverPortalData | null>(null);
   const [shipments, setShipments] = useState<Shipment[]>([]);
@@ -248,7 +249,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ onNavigate }) 
               <div className="font-bold text-slate-900 mt-1">
                 {primaryShipment.cargo_type} • {primaryShipment.weight_kg.toLocaleString()} kg
               </div>
-              <div className="text-[11px] text-slate-500 mt-0.5">Truck: {primaryShipment.vehicle_code || 'TRK-101'}</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">Truck: {primaryShipment.vehicle_code || data?.vehicle?.vehicle_code || 'Unassigned'}</div>
             </div>
           </div>
         </div>
@@ -364,7 +365,7 @@ export const DriverDashboard: React.FC<DriverDashboardProps> = ({ onNavigate }) 
           ].map((prompt, idx) => (
             <button
               key={idx}
-              onClick={() => onNavigate && onNavigate('chat')}
+              onClick={() => (onAskAI ? onAskAI(prompt) : onNavigate && onNavigate('chat'))}
               className="px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-blue-50 border border-slate-200 text-slate-700 hover:text-blue-700 text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer"
             >
               <span>{prompt}</span>
